@@ -25,7 +25,7 @@ fn new_request_id() -> String {
 }
 
 fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::timeutil::now_ms()
 }
 
 #[derive(Default, Clone, Copy)]

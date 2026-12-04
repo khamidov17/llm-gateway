@@ -258,7 +258,7 @@ impl Store {
             "SELECT {expr} AS g, ts, latency_ms, status, cache, input_tokens, output_tokens, cost_usd \
              FROM requests WHERE (?1 IS NULL OR ts >= ?1) AND (?2 IS NULL OR ts < ?2) ORDER BY g"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(q.from_ms)
             .bind(q.to_ms)
             .fetch_all(&self.pool)

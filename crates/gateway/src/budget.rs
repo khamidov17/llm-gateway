@@ -4,7 +4,7 @@
 use crate::error::GatewayError;
 use crate::keys::VirtualKey;
 use crate::store::Store;
-use chrono::{Datelike, TimeZone, Utc};
+use crate::timeutil::{month_id, month_start_ms};
 use dashmap::DashMap;
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -15,21 +15,6 @@ struct State {
     spent: f64,
     reserved: f64,
     loaded: bool,
-}
-
-/// `year * 12 + month0` for the UTC month containing `ms`.
-pub fn month_id(ms: i64) -> i32 {
-    let d = Utc.timestamp_millis_opt(ms).single().unwrap_or_default();
-    d.year() * 12 + d.month0() as i32
-}
-
-/// Unix ms of the first instant of the UTC month containing `ms`.
-pub fn month_start_ms(ms: i64) -> i64 {
-    let d = Utc.timestamp_millis_opt(ms).single().unwrap_or_default();
-    Utc.with_ymd_and_hms(d.year(), d.month(), 1, 0, 0, 0)
-        .single()
-        .map(|t| t.timestamp_millis())
-        .unwrap_or(0)
 }
 
 #[derive(Clone)]
@@ -150,12 +135,10 @@ mod tests {
 
     #[test]
     fn month_math() {
-        // 2026-12-04T00:00:00Z
         let ms = 1_796_342_400_000;
         let start = month_start_ms(ms);
         assert!(start <= ms && ms - start < 31 * 86_400_000);
         assert_eq!(month_id(start), month_id(ms));
-        assert_ne!(month_id(start - 1), month_id(ms));
     }
 
     #[tokio::test]

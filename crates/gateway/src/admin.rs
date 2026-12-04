@@ -5,11 +5,11 @@ use crate::error::GatewayError;
 use crate::keys::{InjectionMode, VirtualKey};
 use crate::state::AppState;
 use crate::store::{UsageGroup, UsageQuery};
+use crate::timeutil::{hhmm, now_ms, parse_rfc3339};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use chrono::{TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -92,7 +92,7 @@ pub async fn create_key(
         semantic_cache: b.semantic_cache,
         redact_upstream: b.redact_upstream,
         injection_mode: InjectionMode::parse(b.injection_mode.as_deref().unwrap_or("off")),
-        created_at: Utc::now().timestamp_millis(),
+        created_at: now_ms(),
     };
     let (k, secret) = st.keys.create(key).await?;
     let mut v = key_json(&k, Some(0.0));
@@ -102,7 +102,7 @@ pub async fn create_key(
 
 pub async fn list_keys(State(st): St, headers: HeaderMap) -> Result<Json<Value>, GatewayError> {
     require_admin(&st, &headers)?;
-    let now = Utc::now().timestamp_millis();
+    let now = now_ms();
     let mut out = Vec::new();
     for k in st.keys.list() {
         let spent = st.budgets.spent(&k.id, now).await;
@@ -117,7 +117,7 @@ pub async fn delete_key(
     Path(id): Path<String>,
 ) -> Result<Response, GatewayError> {
     require_admin(&st, &headers)?;
-    if st.keys.revoke(&id, Utc::now().timestamp_millis()).await? {
+    if st.keys.revoke(&id, now_ms()).await? {
         Ok(Json(json!({"id": id, "deleted": true})).into_response())
     } else {
         Err(GatewayError::NotFound(format!("key `{id}` not found")))
@@ -133,9 +133,7 @@ fn parse_time(s: &str) -> Option<i64> {
             n
         });
     }
-    chrono::DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|d| d.timestamp_millis())
+    parse_rfc3339(s)
 }
 
 fn group_json(g: &UsageGroup) -> Value {
@@ -159,7 +157,7 @@ pub async fn usage(
 ) -> Result<Json<Value>, GatewayError> {
     require_admin(&st, &headers)?;
     let group_by = q.get("group_by").map(String::as_str).unwrap_or("key");
-    let now = Utc::now().timestamp_millis();
+    let now = now_ms();
     let to = q.get("to").and_then(|s| parse_time(s));
     let from = q.get("from").and_then(|s| parse_time(s));
     let uq = UsageQuery {
@@ -187,11 +185,7 @@ pub async fn usage(
                 .iter()
                 .map(|g| {
                     let start: i64 = g.key.parse().unwrap_or(0);
-                    let label = Utc
-                        .timestamp_millis_opt(start)
-                        .single()
-                        .map(|d| d.format("%H:%M").to_string())
-                        .unwrap_or_default();
+                    let label = hhmm(start);
                     let mut v = group_json(g);
                     v["bucket"] = json!(label);
                     v["bucket_start_ms"] = json!(start);
@@ -255,7 +249,7 @@ pub async fn provider_health(
 ) -> Result<Json<Value>, GatewayError> {
     require_admin(&st, &headers)?;
     let now = Instant::now();
-    let since = Utc::now().timestamp_millis() - 15 * 60_000;
+    let since = now_ms() - 15 * 60_000;
     let recent: HashMap<String, UsageGroup> = st
         .store
         .usage(

@@ -15,6 +15,8 @@ pub enum GatewayError {
     Forbidden(String),
     #[error("model `{0}` not found")]
     ModelNotFound(String),
+    #[error("{0}")]
+    NotFound(String),
     #[error("rate limit exceeded: {kind}")]
     RateLimited {
         kind: &'static str,
@@ -48,7 +50,7 @@ impl GatewayError {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
-            Self::ModelNotFound(_) => StatusCode::NOT_FOUND,
+            Self::ModelNotFound(_) | Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::BudgetExceeded => StatusCode::PAYMENT_REQUIRED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -74,6 +76,7 @@ impl GatewayError {
                 "invalid_request_error"
             }
             Self::ModelNotFound(_) => "model_not_found",
+            Self::NotFound(_) => "not_found",
             Self::Unauthorized => "authentication_error",
             Self::Forbidden(_) => "permission_error",
             Self::RateLimited { .. } => "rate_limit_exceeded",
@@ -90,6 +93,7 @@ impl GatewayError {
         match self {
             Self::Unauthorized => "invalid_api_key",
             Self::ModelNotFound(_) => "model_not_found",
+            Self::NotFound(_) => "not_found",
             Self::RateLimited { kind, .. } => {
                 if *kind == "tokens" {
                     "tokens_per_minute_exceeded"

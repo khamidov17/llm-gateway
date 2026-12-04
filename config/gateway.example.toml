@@ -1,0 +1,73 @@
+# Example gateway configuration. Secrets use "env:NAME" references.
+
+[server]
+listen = "0.0.0.0:8080"
+admin_token = "env:GATEWAY_ADMIN_TOKEN"
+database_url = "sqlite://gateway.db?mode=rwc"
+pricing_file = "config/pricing.toml"
+dashboard_dir = "dashboard"
+max_body_bytes = 1048576
+# redis_url = "redis://127.0.0.1:6379"   # or set REDIS_URL: shared rate limits and cache
+
+[routing]
+max_attempts_per_target = 2     # attempts on one target before failing over
+base_backoff_ms = 100           # exponential backoff with jitter
+max_backoff_ms = 2000
+max_retry_after_ms = 5000       # longer Retry-After values fail over instead of waiting
+request_timeout_ms = 60000
+first_token_timeout_ms = 20000
+ewma_alpha = 0.3                # lowest_latency strategy smoothing
+
+[routing.breaker]
+failure_threshold = 5           # consecutive failures before the breaker opens
+open_ms = 30000
+half_open_probes = 1
+
+[providers.openai]
+kind = "openai"
+base_url = "https://api.openai.com/v1"
+api_key = "env:OPENAI_API_KEY"
+
+[providers.groq]
+kind = "openai"                 # any OpenAI-compatible endpoint
+base_url = "https://api.groq.com/openai/v1"
+api_key = "env:GROQ_API_KEY"
+
+[providers.anthropic]
+kind = "anthropic"
+base_url = "https://api.anthropic.com/v1"
+api_key = "env:ANTHROPIC_API_KEY"
+
+[providers.gemini]
+kind = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+api_key = "env:GEMINI_API_KEY"
+
+# Strategies: priority | weighted | lowest_latency | lowest_cost
+[models.fast]
+strategy = "priority"
+[[models.fast.targets]]
+provider = "groq"
+model = "llama-3.1-8b-instant"
+priority = 1
+timeout_ms = 30000
+[[models.fast.targets]]
+provider = "openai"
+model = "gpt-4o-mini"
+priority = 2
+
+[models.smart]
+strategy = "weighted"
+[[models.smart.targets]]
+provider = "anthropic"
+model = "claude-3-5-sonnet-latest"
+weight = 3
+[[models.smart.targets]]
+provider = "openai"
+model = "gpt-4o"
+weight = 1
+
+[models.embed-small]
+[[models.embed-small.targets]]
+provider = "openai"
+model = "text-embedding-3-small"

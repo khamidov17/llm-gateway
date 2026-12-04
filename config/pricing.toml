@@ -1,0 +1,36 @@
+# USD per one million tokens. Keys are the upstream model name, or
+# "<provider>/<model>" when the same model is priced differently per provider.
+# Prices are examples: check each provider's price list before relying on them.
+
+[models."gpt-4o-mini"]
+input_per_mtok = 0.15
+output_per_mtok = 0.60
+
+[models."gpt-4o"]
+input_per_mtok = 2.50
+output_per_mtok = 10.00
+
+[models."text-embedding-3-small"]
+input_per_mtok = 0.02
+output_per_mtok = 0.0
+
+[models."claude-3-5-haiku-latest"]
+input_per_mtok = 0.80
+output_per_mtok = 4.00
+
+[models."claude-3-5-sonnet-latest"]
+input_per_mtok = 3.00
+output_per_mtok = 15.00
+
+[models."gemini-2.0-flash"]
+input_per_mtok = 0.10
+output_per_mtok = 0.40
+
+[models."groq/llama-3.1-8b-instant"]
+input_per_mtok = 0.05
+output_per_mtok = 0.08
+
+# The mock upstream used by tests and the benchmark.
+[models."mock-model"]
+input_per_mtok = 1.00
+output_per_mtok = 2.00

@@ -9,8 +9,10 @@
 //! Only temperature-0 requests (or ones sent with `x-gateway-cache: force`) are
 //! cached; `x-gateway-cache: bypass` skips the cache entirely.
 
+pub mod ann;
 mod exact;
 mod semantic;
+mod semantic_redis;
 
 use crate::pipeline::{CacheKind, CacheLookup, CacheStore, CachedResponse, RequestContext};
 use crate::types::ChatRequest;
@@ -25,6 +27,9 @@ pub struct CacheConfig {
     pub enabled: bool,
     pub ttl_secs: u64,
     pub max_entries: u64,
+    /// Where the semantic index lives: `memory` (HNSW in this process) or `redis`
+    /// (Redis Stack vector index shared by all instances; needs a Redis URL).
+    pub semantic_backend: SemanticBackend,
     pub semantic: SemanticConfig,
 }
 
@@ -36,6 +41,16 @@ pub struct SemanticConfig {
     pub threshold: f32,
     /// Maximum entries per (key, model, system prompt) bucket.
     pub max_entries_per_bucket: usize,
+}
+
+/// `semantic_backend`: `memory` (HNSW in this process) or `redis` (RediSearch
+/// vector index, needs Redis Stack and a Redis URL; shared across instances).
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SemanticBackend {
+    #[default]
+    Memory,
+    Redis,
 }
 
 impl Default for SemanticConfig {
@@ -54,6 +69,7 @@ impl Default for CacheConfig {
             enabled: false,
             ttl_secs: 3600,
             max_entries: 10_000,
+            semantic_backend: SemanticBackend::Memory,
             semantic: SemanticConfig::default(),
         }
     }
@@ -78,7 +94,12 @@ impl Cache {
         let ttl = Duration::from_secs(cfg.ttl_secs);
         Self {
             exact: exact::ExactCache::new(cfg.max_entries, ttl, redis_url),
-            semantic: semantic::SemanticCache::new(&cfg.semantic, ttl),
+            semantic: semantic::SemanticCache::new(
+                &cfg.semantic,
+                cfg.semantic_backend,
+                ttl,
+                redis_url,
+            ),
             sem_model: cfg.semantic.embedding_model.clone(),
         }
     }
@@ -127,7 +148,7 @@ impl CacheStore for Cache {
     async fn store(&self, ctx: &RequestContext, req: &ChatRequest, entry: CachedResponse) {
         let key = exact::cache_key(&ctx.key.id, req);
         if ctx.key.semantic_cache && req.tools.is_none() && self.sem_model.is_some() {
-            self.semantic.store(ctx, req, &key, entry.clone());
+            self.semantic.store(ctx, req, &key, entry.clone()).await;
         }
         self.exact.put(key, entry).await;
     }

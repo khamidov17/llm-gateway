@@ -1,27 +1,58 @@
-//! Semantic cache: cosine similarity over an in-memory index.
+//! Semantic cache: cosine similarity over a per-bucket vector index.
+//!
+//! A bucket is (virtual key, model, system prompt). The index behind it is
+//! either in-process HNSW (`ann`, the default) or Redis Stack / RediSearch
+//! (`semantic_redis`, `semantic_backend = "redis"` plus a Redis URL) so several
+//! gateway instances share one cache.
 
-use super::SemanticConfig;
+use super::ann::{AnnConfig, AnnIndex};
+use super::semantic_redis::RedisSemantic;
+use super::{SemanticBackend, SemanticConfig};
 use crate::pipeline::{CachedResponse, RequestContext};
 use crate::types::ChatRequest;
+use async_trait::async_trait;
 use dashmap::DashMap;
 use moka::sync::Cache as Moka;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-struct Entry {
-    emb: Vec<f32>,
-    resp: CachedResponse,
-    at: Instant,
+/// Vector storage behind the semantic cache. Embeddings are L2-normalised.
+#[async_trait]
+pub(super) trait SemanticIndex: Send + Sync {
+    /// Best entry in `bucket` with cosine similarity >= `threshold`.
+    async fn search(&self, bucket: &str, emb: &[f32], threshold: f32) -> Option<CachedResponse>;
+    async fn insert(&self, bucket: &str, emb: Vec<f32>, resp: CachedResponse);
+}
+
+/// In-process HNSW, one index per bucket.
+struct MemoryIndex {
+    buckets: DashMap<String, Arc<AnnIndex<CachedResponse>>>,
+    cfg: AnnConfig,
+}
+
+#[async_trait]
+impl SemanticIndex for MemoryIndex {
+    async fn search(&self, bucket: &str, emb: &[f32], threshold: f32) -> Option<CachedResponse> {
+        let ix = self.buckets.get(bucket)?.clone();
+        ix.search(emb, threshold).map(|(_, v)| v)
+    }
+
+    async fn insert(&self, bucket: &str, emb: Vec<f32>, resp: CachedResponse) {
+        let ix = self
+            .buckets
+            .entry(bucket.to_string())
+            .or_insert_with(|| Arc::new(AnnIndex::new(self.cfg)))
+            .clone();
+        ix.insert(&emb, resp);
+    }
 }
 
 pub struct SemanticCache {
-    buckets: DashMap<String, Vec<Entry>>,
+    index: Arc<dyn SemanticIndex>,
     /// Embeddings computed at lookup time, kept until the response is stored.
     pending: Moka<String, Arc<Vec<f32>>>,
     threshold: f32,
-    max_per_bucket: usize,
-    ttl: Duration,
 }
 
 fn normalize(mut v: Vec<f32>) -> Option<Vec<f32>> {
@@ -31,10 +62,6 @@ fn normalize(mut v: Vec<f32>) -> Option<Vec<f32>> {
     }
     v.iter_mut().for_each(|x| *x /= n);
     Some(v)
-}
-
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 fn bucket_key(ctx: &RequestContext, req: &ChatRequest) -> String {
@@ -48,17 +75,50 @@ fn bucket_key(ctx: &RequestContext, req: &ChatRequest) -> String {
 }
 
 impl SemanticCache {
-    pub fn new(cfg: &SemanticConfig, ttl: Duration) -> Self {
+    pub fn new(
+        cfg: &SemanticConfig,
+        backend: SemanticBackend,
+        ttl: Duration,
+        redis_url: Option<&str>,
+    ) -> Self {
+        let max = cfg.max_entries_per_bucket.max(1);
+        let index: Arc<dyn SemanticIndex> = match (backend, redis_url) {
+            (SemanticBackend::Redis, Some(url)) => match RedisSemantic::new(url, ttl, max) {
+                Ok(r) => {
+                    tracing::info!("semantic cache backed by redis (RediSearch vector index)");
+                    Arc::new(r)
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "invalid redis url; semantic cache is in-memory");
+                    Self::memory(max, ttl)
+                }
+            },
+            (SemanticBackend::Redis, None) => {
+                tracing::warn!(
+                    "semantic_backend = \"redis\" needs a Redis URL (REDIS_URL or server.redis_url); using in-memory"
+                );
+                Self::memory(max, ttl)
+            }
+            (SemanticBackend::Memory, _) => Self::memory(max, ttl),
+        };
         Self {
-            buckets: DashMap::new(),
+            index,
             pending: Moka::builder()
                 .max_capacity(10_000)
                 .time_to_live(Duration::from_secs(120))
                 .build(),
             threshold: cfg.threshold,
-            max_per_bucket: cfg.max_entries_per_bucket.max(1),
-            ttl,
         }
+    }
+
+    fn memory(max: usize, ttl: Duration) -> Arc<dyn SemanticIndex> {
+        Arc::new(MemoryIndex {
+            buckets: DashMap::new(),
+            cfg: AnnConfig {
+                max_entries: max,
+                ttl,
+            },
+        })
     }
 
     pub async fn lookup(
@@ -76,22 +136,17 @@ impl SemanticCache {
                 return None;
             }
         };
-        let bucket = bucket_key(ctx, req);
-        let hit = self.buckets.get(&bucket).and_then(|b| {
-            b.iter()
-                .filter(|e| e.at.elapsed() < self.ttl && e.emb.len() == emb.len())
-                .map(|e| (dot(&e.emb, &emb), e))
-                .filter(|(s, _)| *s >= self.threshold)
-                .max_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, e)| e.resp.clone())
-        });
+        let hit = self
+            .index
+            .search(&bucket_key(ctx, req), &emb, self.threshold)
+            .await;
         if hit.is_none() {
             self.pending.insert(exact_key.to_string(), Arc::new(emb));
         }
         hit
     }
 
-    pub fn store(
+    pub async fn store(
         &self,
         ctx: &RequestContext,
         req: &ChatRequest,
@@ -101,15 +156,8 @@ impl SemanticCache {
         let Some(emb) = self.pending.remove(exact_key) else {
             return;
         };
-        let mut b = self.buckets.entry(bucket_key(ctx, req)).or_default();
-        b.retain(|e| e.at.elapsed() < self.ttl);
-        if b.len() >= self.max_per_bucket {
-            b.remove(0);
-        }
-        b.push(Entry {
-            emb: (*emb).clone(),
-            resp,
-            at: Instant::now(),
-        });
+        self.index
+            .insert(&bucket_key(ctx, req), (*emb).clone(), resp)
+            .await;
     }
 }

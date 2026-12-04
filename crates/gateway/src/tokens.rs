@@ -169,7 +169,7 @@ mod tests {
         ]));
         assert_eq!(count_chat_input("gpt-4o", &r).tokens, want);
         // sanity on absolute numbers: 6 + 4 + 8 + 4 + 8 -> 25-ish, never below chars/6
-        assert!(want >= 20 && want <= 30, "{want}");
+        assert!((20..=30).contains(&want), "{want}");
     }
 
     #[test]

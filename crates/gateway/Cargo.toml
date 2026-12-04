@@ -47,6 +47,11 @@ regex = "1"
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.16", default-features = false }
 tiktoken-rs = "0.12.1"
+hnsw_rs = "0.3.5"
 
 [dev-dependencies]
 mock-upstream = { path = "../mock-upstream" }
+
+[[bench]]
+name = "semantic_lookup"
+harness = false

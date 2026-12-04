@@ -152,3 +152,47 @@ async fn semantic_hit_threshold_and_false_hit_guard() {
         CacheLookup::Miss { .. }
     ));
 }
+
+#[tokio::test]
+async fn semantic_bucket_capacity_evicts_oldest_through_the_cache() {
+    let mut cfg = CacheConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    cfg.semantic.embedding_model = Some("embed".into());
+    cfg.semantic.max_entries_per_bucket = 1;
+    let c = Cache::new(&cfg, None);
+    let x = ctx(true, "k1", false);
+    let france = req("sys", "capital of France?", Some(0.0));
+    let spain = req("sys", "capital of Spain?", Some(0.0));
+    for r in [&france, &spain] {
+        assert!(matches!(c.lookup(&x, r).await, CacheLookup::Miss { .. }));
+        c.store(&x, r, resp("x")).await;
+    }
+    // Paraphrase of the evicted entry misses; the newest entry is still served.
+    let paraphrase = req("sys", "what is France's capital city?", Some(0.0));
+    assert!(matches!(
+        c.lookup(&x, &paraphrase).await,
+        CacheLookup::Miss { .. }
+    ));
+    assert!(matches!(
+        c.lookup(&x, &spain).await,
+        CacheLookup::Hit { .. }
+    ));
+}
+
+#[test]
+fn semantic_backend_config_parses_and_redis_without_url_falls_back() {
+    let cfg: CacheConfig = toml::from_str("enabled = true\nsemantic_backend = \"redis\"").unwrap();
+    assert_eq!(cfg.semantic_backend, SemanticBackend::Redis);
+    let cfg: CacheConfig = toml::from_str("enabled = true").unwrap();
+    assert_eq!(cfg.semantic_backend, SemanticBackend::Memory);
+    // no URL: must not panic, silently degrades to the in-memory index
+    let mut cfg = CacheConfig {
+        enabled: true,
+        semantic_backend: SemanticBackend::Redis,
+        ..Default::default()
+    };
+    cfg.semantic.embedding_model = Some("embed".into());
+    let _ = Cache::new(&cfg, None);
+}

@@ -8,6 +8,7 @@ use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::OnceCell;
 
@@ -33,18 +34,50 @@ pub fn cache_key(key_id: &str, req: &ChatRequest) -> String {
     hex::encode(Sha256::digest(serde_json::to_vec(&v).unwrap_or_default()))
 }
 
+/// Serialised form of a cached response (also used by the Redis semantic backend).
 #[derive(Serialize, Deserialize)]
-struct Wire {
+pub(super) struct Wire {
     body: Value,
     provider: String,
     model: String,
     usage: Usage,
 }
 
+impl From<&CachedResponse> for Wire {
+    fn from(e: &CachedResponse) -> Self {
+        Self {
+            body: e.body.clone(),
+            provider: e.provider.clone(),
+            model: e.model.clone(),
+            usage: e.usage,
+        }
+    }
+}
+
+impl From<Wire> for CachedResponse {
+    fn from(w: Wire) -> Self {
+        Self {
+            body: w.body,
+            provider: w.provider,
+            model: w.model,
+            usage: w.usage,
+        }
+    }
+}
+
 pub struct ExactCache {
     l1: Moka<String, CachedResponse>,
     ttl: Duration,
     redis: Option<(redis::Client, OnceCell<ConnectionManager>)>,
+    /// Unix ms until which Redis is skipped after a failed connect.
+    down_until: AtomicU64,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 impl ExactCache {
@@ -63,18 +96,27 @@ impl ExactCache {
                 .build(),
             ttl,
             redis,
+            down_until: AtomicU64::new(0),
         }
     }
 
     async fn conn(&self) -> Option<ConnectionManager> {
         let (client, cell) = self.redis.as_ref()?;
-        match cell
-            .get_or_try_init(|| ConnectionManager::new(client.clone()))
-            .await
-        {
-            Ok(c) => Some(c.clone()),
-            Err(e) => {
-                tracing::warn!(error = %e, "redis cache unavailable");
+        // ConnectionManager::new retries with backoff for a long time when Redis is
+        // down; bound it and back off so a dead Redis cannot stall every request.
+        if now_ms() < self.down_until.load(Ordering::Relaxed) {
+            return None;
+        }
+        let connect = cell.get_or_try_init(|| ConnectionManager::new(client.clone()));
+        match tokio::time::timeout(Duration::from_millis(500), connect).await {
+            Ok(Ok(c)) => Some(c.clone()),
+            other => {
+                if let Ok(Err(e)) = &other {
+                    tracing::warn!(error = %e, "redis cache unavailable");
+                } else {
+                    tracing::warn!("redis cache connect timed out");
+                }
+                self.down_until.store(now_ms() + 5_000, Ordering::Relaxed);
                 None
             }
         }
@@ -87,25 +129,14 @@ impl ExactCache {
         let mut c = self.conn().await?;
         let raw: Option<String> = c.get(format!("llmgw:cache:{key}")).await.ok()?;
         let w: Wire = serde_json::from_str(&raw?).ok()?;
-        let e = CachedResponse {
-            body: w.body,
-            provider: w.provider,
-            model: w.model,
-            usage: w.usage,
-        };
+        let e = CachedResponse::from(w);
         self.l1.insert(key.to_string(), e.clone()).await;
         Some(e)
     }
 
     pub async fn put(&self, key: String, entry: CachedResponse) {
         if let Some(mut c) = self.conn().await {
-            let w = Wire {
-                body: entry.body.clone(),
-                provider: entry.provider.clone(),
-                model: entry.model.clone(),
-                usage: entry.usage,
-            };
-            if let Ok(s) = serde_json::to_string(&w) {
+            if let Ok(s) = serde_json::to_string(&Wire::from(&entry)) {
                 let r: redis::RedisResult<()> = c
                     .set_ex(format!("llmgw:cache:{key}"), s, self.ttl.as_secs().max(1))
                     .await;

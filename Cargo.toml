@@ -15,3 +15,9 @@ strip = true
 
 [profile.dev]
 debug = "line-tables-only"
+
+# HNSW index builds are too slow unoptimised for the semantic-cache tests.
+[profile.dev.package.hnsw_rs]
+opt-level = 3
+[profile.dev.package.anndists]
+opt-level = 3

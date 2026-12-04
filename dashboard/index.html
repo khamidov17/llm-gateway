@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLM Gateway dashboard</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1>LLM Gateway</h1>
+<div class="ctl"><label>Admin token <input id="token" type="password" placeholder="admin token"></label>
+<label>Range <select id="range"><option value="3600">1h</option><option value="21600">6h</option><option value="86400" selected>24h</option><option value="604800">7d</option></select></label>
+<button id="refresh">Refresh</button><span id="mode" class="pill"></span></div></header>
+<main>
+<section class="cards" id="cards"></section>
+<section class="grid">
+<div class="panel"><h2>Requests over time</h2><svg id="chart-req" viewBox="0 0 600 200"></svg></div>
+<div class="panel"><h2>Cost (USD) by model</h2><div id="bars-model"></div></div>
+<div class="panel"><h2>Cost (USD) by key</h2><div id="bars-key"></div></div>
+<div class="panel"><h2>Provider health</h2><table id="providers"><thead><tr><th>Provider</th><th>Breaker</th><th>EWMA TTFT</th><th>Error rate</th></tr></thead><tbody></tbody></table></div>
+</section>
+<section class="panel"><h2>Recent requests</h2><table id="requests"><thead><tr><th>Time</th><th>Key</th><th>Model</th><th>Provider</th><th>Status</th><th>Latency</th><th>Cache</th><th>Cost</th><th>Prompt (redacted)</th></tr></thead><tbody></tbody></table></section>
+</main>
+<script src="app.js"></script></body></html>

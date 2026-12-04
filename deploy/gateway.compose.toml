@@ -1,0 +1,30 @@
+[server]
+listen = "0.0.0.0:8080"
+database_url = "sqlite:///data/gateway.db?mode=rwc"
+dashboard_dir = "/usr/share/llm-gateway/dashboard"
+pricing_file = "/etc/llm-gateway/pricing.toml"
+
+[providers.mock]
+kind = "openai"
+base_url = "http://mock-upstream:9000/v1"
+
+[models.fast]
+strategy = "priority"
+[[models.fast.targets]]
+provider = "mock"
+model = "mock-model"
+
+[models.embed]
+[[models.embed.targets]]
+provider = "mock"
+model = "mock-embed"
+
+[cache]
+enabled = true
+ttl_secs = 3600
+[cache.semantic]
+embedding_model = "embed"
+threshold = 0.95
+
+[guardrails]
+enabled = true

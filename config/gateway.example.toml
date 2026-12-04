@@ -19,9 +19,12 @@ first_token_timeout_ms = 20000
 ewma_alpha = 0.3                # lowest_latency strategy smoothing
 
 [routing.breaker]
-failure_threshold = 5           # consecutive failures before the breaker opens
+failure_rate_threshold = 0.5    # open when >= 50% of requests in the window failed ...
+min_requests = 20               # ... and the window holds at least this many requests
+window_ms = 10000               # rolling window
 open_ms = 30000
 half_open_probes = 1
+panic_mode = true               # all targets open: still try the one opened longest ago
 
 [providers.openai]
 kind = "openai"

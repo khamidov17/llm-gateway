@@ -54,13 +54,30 @@ where
     F: Fn(Arc<Target>, HeaderMap) -> Fut,
     Fut: Future<Output = Result<T, UpstreamError>>,
 {
-    let order = route.ordered(&mut rand::thread_rng());
+    let mut order = route.ordered(&mut rand::thread_rng());
+    // Panic mode: every target is blocked, so rather than failing the whole
+    // alias try the target that has been open the longest (most likely to have
+    // recovered). Requests for it bypass the breaker.
+    let mut panic = false;
+    if cfg.breaker.panic_mode && !order.is_empty() {
+        let now = Instant::now();
+        if order.iter().all(|t| t.breaker.is_blocking(now)) {
+            if let Some(t) = order.iter().min_by_key(|t| t.breaker.opened_at()).cloned() {
+                tracing::warn!(alias = %route.alias, target = %t.id, "all targets unavailable; panic mode");
+                order = vec![t];
+                panic = true;
+            }
+        }
+    }
     let mut last_err: Option<UpstreamError> = None;
     let mut attempts = 0u32;
     for target in order {
         for try_n in 0..cfg.max_attempts_per_target.max(1) {
-            let (permit, changed) = target.breaker.acquire(Instant::now());
+            let (mut permit, changed) = target.breaker.acquire(Instant::now());
             notify(tel, &target, changed);
+            if panic && permit == Permit::Denied {
+                permit = Permit::Panic;
+            }
             if permit == Permit::Denied {
                 break;
             }
@@ -83,7 +100,11 @@ where
                 Ok(value) => {
                     ev.status = Some(200);
                     tel.attempt_finished(&ev);
-                    notify(tel, &target, target.breaker.on_success(permit));
+                    notify(
+                        tel,
+                        &target,
+                        target.breaker.on_success(permit, Instant::now()),
+                    );
                     target.record_latency(dur, cfg.ewma_alpha);
                     return Ok(Executed {
                         value,

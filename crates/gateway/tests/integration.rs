@@ -174,7 +174,7 @@ async fn breaker_opens_then_half_opens_and_recovers() {
     })
     .await;
     let (b, _mb) = mock(MockConfig::default()).await;
-    let routing = "[routing]\nmax_attempts_per_target = 1\n[routing.breaker]\nfailure_threshold = 2\nopen_ms = 400\n";
+    let routing = "[routing]\nmax_attempts_per_target = 1\n[routing.breaker]\nmin_requests = 2\nopen_ms = 400\n";
     let gw = gateway(&alias_toml(&[("a", &a), ("b", &b)], routing)).await;
     let key = gw.create_key(json!({"name": "t"})).await;
     for _ in 0..2 {
@@ -210,17 +210,126 @@ async fn breaker_opens_then_half_opens_and_recovers() {
 }
 
 #[tokio::test]
-async fn all_breakers_open_gives_503() {
-    let (a, _ma) = mock(MockConfig {
+async fn all_breakers_open_still_tries_least_recently_opened() {
+    // panic mode: with every target open, the request still goes upstream
+    let (a, ma) = mock(MockConfig {
         always_fail: true,
         ..Default::default()
     })
     .await;
-    let routing = "[routing]\nmax_attempts_per_target = 1\n[routing.breaker]\nfailure_threshold = 1\nopen_ms = 60000\n";
+    let routing = "[routing]\nmax_attempts_per_target = 1\n[routing.breaker]\nmin_requests = 1\nopen_ms = 60000\n";
+    let gw = gateway(&alias_toml(&[("a", &a)], routing)).await;
+    let key = gw.create_key(json!({"name": "t"})).await;
+    assert_eq!(gw.chat(&key, msg("x")).await.status(), 502);
+    assert_eq!(breaker_state(&gw, "a").await, "open");
+    // still reaches the (failing) upstream instead of failing fast with 503
+    assert_eq!(gw.chat(&key, msg("x")).await.status(), 502);
+    assert_eq!(ma.chat_requests(), 2);
+    // the target recovers while the breaker is still open: panic mode finds out
+    ma.set_config(|c| c.always_fail = false);
+    assert_eq!(gw.chat(&key, msg("x")).await.status(), 200);
+    assert_eq!(breaker_state(&gw, "a").await, "closed");
+}
+
+#[tokio::test]
+async fn panic_mode_disabled_fails_fast_with_503() {
+    let (a, ma) = mock(MockConfig {
+        always_fail: true,
+        ..Default::default()
+    })
+    .await;
+    let routing = "[routing]\nmax_attempts_per_target = 1\n[routing.breaker]\nmin_requests = 1\nopen_ms = 60000\npanic_mode = false\n";
     let gw = gateway(&alias_toml(&[("a", &a)], routing)).await;
     let key = gw.create_key(json!({"name": "t"})).await;
     assert_eq!(gw.chat(&key, msg("x")).await.status(), 502);
     assert_eq!(gw.chat(&key, msg("x")).await.status(), 503);
+    assert_eq!(ma.chat_requests(), 1);
+}
+
+#[tokio::test]
+async fn panic_mode_picks_target_opened_longest_ago() {
+    let (a, ma) = mock(MockConfig {
+        always_fail: true,
+        ..Default::default()
+    })
+    .await;
+    let (b, mb) = mock(MockConfig {
+        always_fail: true,
+        ..Default::default()
+    })
+    .await;
+    let routing = "[routing]\nmax_attempts_per_target = 1\n[routing.breaker]\nmin_requests = 1\nopen_ms = 60000\n";
+    let gw = gateway(&alias_toml(&[("a", &a), ("b", &b)], routing)).await;
+    let key = gw.create_key(json!({"name": "t"})).await;
+    // request 1 fails on a then b: a opens first, b second
+    assert_eq!(gw.chat(&key, msg("x")).await.status(), 502);
+    assert_eq!(breaker_state(&gw, "a").await, "open");
+    assert_eq!(breaker_state(&gw, "b").await, "open");
+    let (ca, cb) = (ma.chat_requests(), mb.chat_requests());
+    assert_eq!((ca, cb), (1, 1));
+    // both open: the panic attempt goes to a only (opened first)
+    assert_eq!(gw.chat(&key, msg("x")).await.status(), 502);
+    assert_eq!((ma.chat_requests(), mb.chat_requests()), (2, 1));
+}
+
+#[tokio::test]
+async fn small_error_burst_on_single_target_does_not_open_breaker() {
+    // The old "5 consecutive failures" rule would have opened here and failed
+    // everything for open_ms; 5 failures out of 35 requests are 14%.
+    let (a, ma) = mock(MockConfig::default()).await;
+    let routing = "[routing]\nmax_attempts_per_target = 1\n";
+    let gw = gateway(&alias_toml(&[("a", &a)], routing)).await;
+    let key = gw.create_key(json!({"name": "t"})).await;
+    for _ in 0..30 {
+        assert_eq!(gw.chat(&key, msg("x")).await.status(), 200);
+    }
+    ma.set_config(|c| c.fail_next = 5);
+    for _ in 0..5 {
+        assert_eq!(gw.chat(&key, msg("x")).await.status(), 502);
+    }
+    assert_eq!(breaker_state(&gw, "a").await, "closed");
+    for _ in 0..5 {
+        assert_eq!(gw.chat(&key, msg("x")).await.status(), 200);
+    }
+}
+
+#[tokio::test]
+async fn connect_error_burst_on_single_target_recovers_without_outage() {
+    // Reserve a port with nothing listening: every connect is refused.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    drop(l);
+    let base = format!("http://{addr}/v1");
+    let routing = "[routing]\nmax_attempts_per_target = 1\n";
+    let gw = gateway(&alias_toml(&[("a", &base)], routing)).await;
+    let key = gw.create_key(json!({"name": "t"})).await;
+    // default breaker: 20 requests at 100% failures open it
+    for _ in 0..20 {
+        assert_eq!(gw.chat(&key, msg("x")).await.status(), 502);
+    }
+    assert_eq!(breaker_state(&gw, "a").await, "open");
+    // the upstream comes up; the breaker is still open (30 s) but panic mode
+    // sends the next request through, so there is no 30 s outage.
+    let (bound, _m) = mock_upstream::spawn(MockConfig::default(), addr)
+        .await
+        .expect("rebind the reserved port");
+    assert_eq!(bound, addr);
+    let r = gw.chat(&key, msg("x")).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(breaker_state(&gw, "a").await, "closed");
+}
+
+async fn breaker_state(gw: &Gateway, provider: &str) -> String {
+    let h = gw.admin_get("/admin/health/providers").await;
+    h["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == provider)
+        .unwrap()["breaker"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 #[tokio::test]

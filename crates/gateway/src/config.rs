@@ -83,17 +83,30 @@ impl Default for RoutingConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct BreakerConfig {
-    pub failure_threshold: u32,
+    /// Open when the failure share in the rolling window is at least this (0..=1).
+    pub failure_rate_threshold: f64,
+    /// ... and the window holds at least this many outcomes.
+    pub min_requests: u32,
+    /// Length of the rolling window.
+    pub window_ms: u64,
     pub open_ms: u64,
     pub half_open_probes: u32,
+    /// When every target of an alias is open, still try the one opened longest ago.
+    pub panic_mode: bool,
+    /// Removed option; kept only so that old configs fail loudly instead of being ignored.
+    pub failure_threshold: Option<u32>,
 }
 
 impl Default for BreakerConfig {
     fn default() -> Self {
         Self {
-            failure_threshold: 5,
+            failure_rate_threshold: 0.5,
+            min_requests: 20,
+            window_ms: 10_000,
             open_ms: 30_000,
             half_open_probes: 1,
+            panic_mode: true,
+            failure_threshold: None,
         }
     }
 }
@@ -176,6 +189,16 @@ impl Config {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
+        let b = &self.routing.breaker;
+        anyhow::ensure!(
+            b.failure_threshold.is_none(),
+            "routing.breaker.failure_threshold was replaced by failure_rate_threshold, min_requests and window_ms"
+        );
+        anyhow::ensure!(
+            (0.0..=1.0).contains(&b.failure_rate_threshold) && b.failure_rate_threshold > 0.0,
+            "routing.breaker.failure_rate_threshold must be in (0, 1]"
+        );
+        anyhow::ensure!(b.window_ms > 0, "routing.breaker.window_ms must be > 0");
         for (alias, m) in &self.models {
             anyhow::ensure!(!m.targets.is_empty(), "model `{alias}` has no targets");
             for t in &m.targets {
@@ -224,6 +247,19 @@ weight = 2
     fn rejects_unknown_provider() {
         let r = Config::parse("[models.x]\n[[models.x.targets]]\nprovider=\"nope\"\nmodel=\"m\"\n");
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn breaker_defaults_and_old_key_rejected() {
+        let c = Config::parse("").unwrap();
+        let b = &c.routing.breaker;
+        assert_eq!(
+            (b.failure_rate_threshold, b.min_requests, b.window_ms),
+            (0.5, 20, 10_000)
+        );
+        assert!(b.panic_mode);
+        assert!(Config::parse("[routing.breaker]\nfailure_threshold = 5\n").is_err());
+        assert!(Config::parse("[routing.breaker]\nfailure_rate_threshold = 0\n").is_err());
     }
 
     #[test]

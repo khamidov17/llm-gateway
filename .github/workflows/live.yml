@@ -1,0 +1,39 @@
+name: Live smoke tests
+# Real-provider checks, kept out of the normal CI. They run only for providers
+# whose API key is configured as a repository secret and skip cleanly otherwise.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Report which providers are configured
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          configured=0
+          for v in GROQ_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY; do
+            if [ -n "${!v}" ]; then echo "$v: configured"; configured=$((configured+1)); else echo "$v: not set, its test will be skipped"; fi
+          done
+          echo "LIVE_CONFIGURED=$configured" >> "$GITHUB_ENV"
+          if [ "$configured" = 0 ]; then echo "::notice::No provider secrets configured; nothing to run."; fi
+      - name: Live smoke tests
+        if: env.LIVE_CONFIGURED != '0'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GROQ_LIVE_MODEL: ${{ vars.GROQ_LIVE_MODEL }}
+          OPENAI_LIVE_MODEL: ${{ vars.OPENAI_LIVE_MODEL }}
+          ANTHROPIC_LIVE_MODEL: ${{ vars.ANTHROPIC_LIVE_MODEL }}
+        run: cargo test -p llm-gateway --test live -- --nocapture

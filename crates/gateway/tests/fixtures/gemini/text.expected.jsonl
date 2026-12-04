@@ -1,0 +1,4 @@
+{"id":"chatcmpl-r1","object":"chat.completion.chunk","created":0,"model":"gemini-2.0-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"Hel"},"finish_reason":null}]}
+{"id":"chatcmpl-r1","object":"chat.completion.chunk","created":0,"model":"gemini-2.0-flash","choices":[{"index":0,"delta":{"content":"lo!"},"finish_reason":null}]}
+{"id":"chatcmpl-r1","object":"chat.completion.chunk","created":0,"model":"gemini-2.0-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+{"id":"chatcmpl-r1","object":"chat.completion.chunk","created":0,"model":"gemini-2.0-flash","choices":[],"usage":{"prompt_tokens":9,"completion_tokens":3,"total_tokens":12}}

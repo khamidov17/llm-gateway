@@ -1,0 +1,7 @@
+{"id":"chatcmpl-msg_02B","object":"chat.completion.chunk","created":0,"model":"claude-3-5-haiku-latest","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+{"id":"chatcmpl-msg_02B","object":"chat.completion.chunk","created":0,"model":"claude-3-5-haiku-latest","choices":[{"index":0,"delta":{"content":"Checking."},"finish_reason":null}]}
+{"id":"chatcmpl-msg_02B","object":"chat.completion.chunk","created":0,"model":"claude-3-5-haiku-latest","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"toolu_9","type":"function","function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}
+{"id":"chatcmpl-msg_02B","object":"chat.completion.chunk","created":0,"model":"claude-3-5-haiku-latest","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"city\":"}}]},"finish_reason":null}]}
+{"id":"chatcmpl-msg_02B","object":"chat.completion.chunk","created":0,"model":"claude-3-5-haiku-latest","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Paris\"}"}}]},"finish_reason":null}]}
+{"id":"chatcmpl-msg_02B","object":"chat.completion.chunk","created":0,"model":"claude-3-5-haiku-latest","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+{"id":"chatcmpl-msg_02B","object":"chat.completion.chunk","created":0,"model":"claude-3-5-haiku-latest","choices":[],"usage":{"prompt_tokens":40,"completion_tokens":18,"total_tokens":58}}

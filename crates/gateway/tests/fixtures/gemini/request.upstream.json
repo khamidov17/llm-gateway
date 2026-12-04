@@ -1,0 +1,14 @@
+{
+  "contents": [
+    {"role": "user", "parts": [{"text": "Weather in Rome?"}]},
+    {"role": "model", "parts": [{"functionCall": {"name": "get_weather", "args": {"city": "Rome"}}}]},
+    {"role": "user", "parts": [{"functionResponse": {"name": "get_weather", "response": {"temp": 21}}}]}
+  ],
+  "systemInstruction": {"parts": [{"text": "Be brief."}]},
+  "generationConfig": {"temperature": 0.2, "maxOutputTokens": 100},
+  "tools": [{"functionDeclarations": [
+    {"name": "get_weather", "description": "Weather",
+     "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}
+  ]}],
+  "toolConfig": {"functionCallingConfig": {"mode": "ANY"}}
+}

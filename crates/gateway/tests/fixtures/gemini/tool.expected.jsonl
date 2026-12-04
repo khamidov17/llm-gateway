@@ -1,0 +1,3 @@
+{"id":"chatcmpl-r2","object":"chat.completion.chunk","created":0,"model":"gemini-2.0-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"","tool_calls":[{"index":0,"id":"call_0","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Rome\"}"}}]},"finish_reason":null}]}
+{"id":"chatcmpl-r2","object":"chat.completion.chunk","created":0,"model":"gemini-2.0-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+{"id":"chatcmpl-r2","object":"chat.completion.chunk","created":0,"model":"gemini-2.0-flash","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25}}

@@ -9,7 +9,8 @@ use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
 pub fn router(st: Arc<AppState>) -> Router {
-    let dashboard = ServeDir::new(&st.cfg.server.dashboard_dir).append_index_html_on_directories(true);
+    let dashboard =
+        ServeDir::new(&st.cfg.server.dashboard_dir).append_index_html_on_directories(true);
     Router::new()
         .route("/v1/chat/completions", post(api::chat_completions))
         .route("/v1/embeddings", post(api::embeddings))
@@ -23,7 +24,10 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/admin/health/providers", get(admin::provider_health))
         .nest_service("/dashboard", dashboard)
         .fallback(api::not_found)
-        .layer(TraceLayer::new_for_http().make_span_with(|_: &axum::http::Request<_>| tracing::debug_span!("http")))
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(|_: &axum::http::Request<_>| tracing::debug_span!("http")),
+        )
         .with_state(st)
 }
 
@@ -33,5 +37,7 @@ pub async fn serve(
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(st)).with_graceful_shutdown(shutdown).await
+    axum::serve(listener, router(st))
+        .with_graceful_shutdown(shutdown)
+        .await
 }

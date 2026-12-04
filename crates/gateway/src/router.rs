@@ -42,7 +42,9 @@ impl Target {
 
     /// Blended price used for lowest-cost ordering (1 input + 1 output token).
     pub fn blended_cost(&self) -> f64 {
-        self.price.map(|p| p.input_per_mtok + p.output_per_mtok).unwrap_or(f64::MAX)
+        self.price
+            .map(|p| p.input_per_mtok + p.output_per_mtok)
+            .unwrap_or(f64::MAX)
     }
 }
 
@@ -83,12 +85,16 @@ pub fn order(strategy: Strategy, views: &[View], rng: &mut impl Rng) -> Vec<usiz
             idx.sort_by(|&a, &b| {
                 let la = views[a].latency_ms.unwrap_or(-1.0);
                 let lb = views[b].latency_ms.unwrap_or(-1.0);
-                la.total_cmp(&lb).then(views[a].priority.cmp(&views[b].priority))
+                la.total_cmp(&lb)
+                    .then(views[a].priority.cmp(&views[b].priority))
             });
         }
         Strategy::LowestCost => {
             idx.sort_by(|&a, &b| {
-                views[a].cost.total_cmp(&views[b].cost).then(views[a].priority.cmp(&views[b].priority))
+                views[a]
+                    .cost
+                    .total_cmp(&views[b].cost)
+                    .then(views[a].priority.cmp(&views[b].priority))
             });
         }
     }
@@ -100,14 +106,26 @@ impl Route {
         let views: Vec<View> = self
             .targets
             .iter()
-            .map(|t| View { priority: t.priority, weight: t.weight, latency_ms: t.ewma_ttft_ms(), cost: t.blended_cost() })
+            .map(|t| View {
+                priority: t.priority,
+                weight: t.weight,
+                latency_ms: t.ewma_ttft_ms(),
+                cost: t.blended_cost(),
+            })
             .collect();
-        order(self.strategy, &views, rng).into_iter().map(|i| self.targets[i].clone()).collect()
+        order(self.strategy, &views, rng)
+            .into_iter()
+            .map(|i| self.targets[i].clone())
+            .collect()
     }
 
     /// Conservative (highest) cost estimate over all targets.
     pub fn estimate_cost(&self, usage: Usage) -> f64 {
-        self.targets.iter().filter_map(|t| t.price).map(|p| cost(p, usage)).fold(0.0, f64::max)
+        self.targets
+            .iter()
+            .filter_map(|t| t.price)
+            .map(|p| cost(p, usage))
+            .fold(0.0, f64::max)
     }
 }
 
@@ -119,22 +137,45 @@ pub struct Router {
 }
 
 impl Router {
-    pub fn build(cfg: &Config, pricing: Arc<Pricing>, http: reqwest::Client) -> anyhow::Result<Self> {
+    pub fn build(
+        cfg: &Config,
+        pricing: Arc<Pricing>,
+        http: reqwest::Client,
+    ) -> anyhow::Result<Self> {
         let mut providers: HashMap<String, Arc<dyn Provider>> = HashMap::new();
         for (name, pc) in &cfg.providers {
             providers.insert(name.clone(), providers::build(name, pc, http.clone())?);
         }
-        let mut r = Self { routes: HashMap::new(), providers, cfg: cfg.routing.clone(), pricing };
+        let mut r = Self {
+            routes: HashMap::new(),
+            providers,
+            cfg: cfg.routing.clone(),
+            pricing,
+        };
         for (alias, m) in &cfg.models {
             let targets = m
                 .targets
                 .iter()
                 .map(|t| {
-                    r.make_target(&t.provider, &t.model, t.weight, t.priority, t.timeout_ms, t.first_token_timeout_ms)
+                    r.make_target(
+                        &t.provider,
+                        &t.model,
+                        t.weight,
+                        t.priority,
+                        t.timeout_ms,
+                        t.first_token_timeout_ms,
+                    )
                 })
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(|| anyhow::anyhow!("model `{alias}` references an unknown provider"))?;
-            r.routes.insert(alias.clone(), Arc::new(Route { alias: alias.clone(), strategy: m.strategy, targets }));
+            r.routes.insert(
+                alias.clone(),
+                Arc::new(Route {
+                    alias: alias.clone(),
+                    strategy: m.strategy,
+                    targets,
+                }),
+            );
         }
         Ok(r)
     }
@@ -157,7 +198,9 @@ impl Router {
             weight,
             priority,
             timeout: Duration::from_millis(timeout_ms.unwrap_or(self.cfg.request_timeout_ms)),
-            first_token_timeout: Duration::from_millis(ftt_ms.unwrap_or(self.cfg.first_token_timeout_ms)),
+            first_token_timeout: Duration::from_millis(
+                ftt_ms.unwrap_or(self.cfg.first_token_timeout_ms),
+            ),
             breaker: Breaker::new(self.cfg.breaker.clone()),
             price: self.pricing.price(provider, model),
             ewma_ttft_ms: Mutex::new(None),
@@ -177,7 +220,11 @@ impl Router {
         let t = self.make_target(p, m, 1.0, 1, None, None)?;
         // Direct routes are rebuilt per call so they do not leak breaker state
         // for arbitrary model names; aliases are the supported long-lived path.
-        Some(Arc::new(Route { alias: model.to_string(), strategy: Strategy::Priority, targets: vec![t] }))
+        Some(Arc::new(Route {
+            alias: model.to_string(),
+            strategy: Strategy::Priority,
+            targets: vec![t],
+        }))
     }
 
     pub fn aliases(&self) -> Vec<String> {
@@ -198,12 +245,21 @@ mod tests {
     use rand::SeedableRng;
 
     fn v(priority: u32, weight: f64, latency: Option<f64>, cost: f64) -> View {
-        View { priority, weight, latency_ms: latency, cost }
+        View {
+            priority,
+            weight,
+            latency_ms: latency,
+            cost,
+        }
     }
 
     #[test]
     fn priority_order_is_stable() {
-        let views = [v(2, 1.0, None, 0.0), v(1, 1.0, None, 0.0), v(1, 1.0, None, 0.0)];
+        let views = [
+            v(2, 1.0, None, 0.0),
+            v(1, 1.0, None, 0.0),
+            v(1, 1.0, None, 0.0),
+        ];
         let mut rng = StdRng::seed_from_u64(1);
         assert_eq!(order(Strategy::Priority, &views, &mut rng), vec![1, 2, 0]);
     }
@@ -220,14 +276,25 @@ mod tests {
 
     #[test]
     fn lowest_latency_samples_unknown_first() {
-        let views = [v(1, 1.0, Some(300.0), 0.0), v(1, 1.0, Some(100.0), 0.0), v(1, 1.0, None, 0.0)];
+        let views = [
+            v(1, 1.0, Some(300.0), 0.0),
+            v(1, 1.0, Some(100.0), 0.0),
+            v(1, 1.0, None, 0.0),
+        ];
         let mut rng = StdRng::seed_from_u64(1);
-        assert_eq!(order(Strategy::LowestLatency, &views, &mut rng), vec![2, 1, 0]);
+        assert_eq!(
+            order(Strategy::LowestLatency, &views, &mut rng),
+            vec![2, 1, 0]
+        );
     }
 
     #[test]
     fn lowest_cost_orders_ascending() {
-        let views = [v(1, 1.0, None, 5.0), v(2, 1.0, None, 1.0), v(1, 1.0, None, f64::MAX)];
+        let views = [
+            v(1, 1.0, None, 5.0),
+            v(2, 1.0, None, 1.0),
+            v(1, 1.0, None, f64::MAX),
+        ];
         let mut rng = StdRng::seed_from_u64(1);
         assert_eq!(order(Strategy::LowestCost, &views, &mut rng), vec![1, 0, 2]);
     }

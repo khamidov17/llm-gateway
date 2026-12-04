@@ -19,7 +19,10 @@ use std::time::Instant;
 type St = State<Arc<AppState>>;
 
 fn require_admin(st: &AppState, headers: &HeaderMap) -> Result<(), GatewayError> {
-    let expected = st.admin_token.as_deref().ok_or_else(|| GatewayError::Forbidden("admin API is disabled".into()))?;
+    let expected = st
+        .admin_token
+        .as_deref()
+        .ok_or_else(|| GatewayError::Forbidden("admin API is disabled".into()))?;
     match bearer(headers) {
         Some(t) if ct_eq(t.as_bytes(), expected.as_bytes()) => Ok(()),
         _ => Err(GatewayError::Unauthorized),
@@ -61,13 +64,21 @@ pub struct NewKeyBody {
     injection_mode: Option<String>,
 }
 
-pub async fn create_key(State(st): St, headers: HeaderMap, Json(b): Json<NewKeyBody>) -> Result<Response, GatewayError> {
+pub async fn create_key(
+    State(st): St,
+    headers: HeaderMap,
+    Json(b): Json<NewKeyBody>,
+) -> Result<Response, GatewayError> {
     require_admin(&st, &headers)?;
     if b.name.trim().is_empty() {
         return Err(GatewayError::BadRequest("`name` is required".into()));
     }
-    if b.monthly_budget_usd.is_some_and(|v| v < 0.0 || !v.is_finite()) {
-        return Err(GatewayError::BadRequest("`monthly_budget_usd` must be a non-negative number".into()));
+    if b.monthly_budget_usd
+        .is_some_and(|v| v < 0.0 || !v.is_finite())
+    {
+        return Err(GatewayError::BadRequest(
+            "`monthly_budget_usd` must be a non-negative number".into(),
+        ));
     }
     let key = VirtualKey {
         id: String::new(),
@@ -100,7 +111,11 @@ pub async fn list_keys(State(st): St, headers: HeaderMap) -> Result<Json<Value>,
     Ok(Json(json!({"data": out})))
 }
 
-pub async fn delete_key(State(st): St, headers: HeaderMap, Path(id): Path<String>) -> Result<Response, GatewayError> {
+pub async fn delete_key(
+    State(st): St,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, GatewayError> {
     require_admin(&st, &headers)?;
     if st.keys.revoke(&id, Utc::now().timestamp_millis()).await? {
         Ok(Json(json!({"id": id, "deleted": true})).into_response())
@@ -112,9 +127,15 @@ pub async fn delete_key(State(st): St, headers: HeaderMap, Path(id): Path<String
 /// Parse unix seconds, unix milliseconds or RFC 3339 into milliseconds.
 fn parse_time(s: &str) -> Option<i64> {
     if let Ok(n) = s.parse::<i64>() {
-        return Some(if n.abs() < 100_000_000_000 { n * 1000 } else { n });
+        return Some(if n.abs() < 100_000_000_000 {
+            n * 1000
+        } else {
+            n
+        });
     }
-    chrono::DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp_millis())
+    chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|d| d.timestamp_millis())
 }
 
 fn group_json(g: &UsageGroup) -> Value {
@@ -141,9 +162,18 @@ pub async fn usage(
     let now = Utc::now().timestamp_millis();
     let to = q.get("to").and_then(|s| parse_time(s));
     let from = q.get("from").and_then(|s| parse_time(s));
-    let uq = UsageQuery { from_ms: from, to_ms: to };
+    let uq = UsageQuery {
+        from_ms: from,
+        to_ms: to,
+    };
     let rows: Vec<Value> = match group_by {
-        "key" | "model" | "provider" => st.store.usage(group_by, &uq).await?.iter().map(group_json).collect(),
+        "key" | "model" | "provider" => st
+            .store
+            .usage(group_by, &uq)
+            .await?
+            .iter()
+            .map(group_json)
+            .collect(),
         "time" => {
             let span = to.unwrap_or(now) - from.unwrap_or(now - 24 * 3_600_000);
             let bucket_ms = q
@@ -157,7 +187,11 @@ pub async fn usage(
                 .iter()
                 .map(|g| {
                     let start: i64 = g.key.parse().unwrap_or(0);
-                    let label = Utc.timestamp_millis_opt(start).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default();
+                    let label = Utc
+                        .timestamp_millis_opt(start)
+                        .single()
+                        .map(|d| d.format("%H:%M").to_string())
+                        .unwrap_or_default();
                     let mut v = group_json(g);
                     v["bucket"] = json!(label);
                     v["bucket_start_ms"] = json!(start);
@@ -165,9 +199,15 @@ pub async fn usage(
                 })
                 .collect()
         }
-        other => return Err(GatewayError::BadRequest(format!("unknown group_by `{other}` (use key, model, provider or time)"))),
+        other => {
+            return Err(GatewayError::BadRequest(format!(
+                "unknown group_by `{other}` (use key, model, provider or time)"
+            )))
+        }
     };
-    Ok(Json(json!({"group_by": group_by, "from": from, "to": to, "rows": rows})))
+    Ok(Json(
+        json!({"group_by": group_by, "from": from, "to": to, "rows": rows}),
+    ))
 }
 
 pub async fn requests(
@@ -176,8 +216,15 @@ pub async fn requests(
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, GatewayError> {
     require_admin(&st, &headers)?;
-    let limit = q.get("limit").and_then(|l| l.parse::<i64>().ok()).unwrap_or(50).clamp(1, 500);
-    let recs = st.store.recent_requests(limit, q.get("key_id").map(String::as_str)).await?;
+    let limit = q
+        .get("limit")
+        .and_then(|l| l.parse::<i64>().ok())
+        .unwrap_or(50)
+        .clamp(1, 500);
+    let recs = st
+        .store
+        .recent_requests(limit, q.get("key_id").map(String::as_str))
+        .await?;
     let rows: Vec<Value> = recs
         .iter()
         .map(|r| {
@@ -202,13 +249,22 @@ fn worst(a: &str, b: &str) -> String {
     if rank(b) > rank(a) { b } else { a }.to_string()
 }
 
-pub async fn provider_health(State(st): St, headers: HeaderMap) -> Result<Json<Value>, GatewayError> {
+pub async fn provider_health(
+    State(st): St,
+    headers: HeaderMap,
+) -> Result<Json<Value>, GatewayError> {
     require_admin(&st, &headers)?;
     let now = Instant::now();
     let since = Utc::now().timestamp_millis() - 15 * 60_000;
     let recent: HashMap<String, UsageGroup> = st
         .store
-        .usage("provider", &UsageQuery { from_ms: Some(since), to_ms: None })
+        .usage(
+            "provider",
+            &UsageQuery {
+                from_ms: Some(since),
+                to_ms: None,
+            },
+        )
         .await?
         .into_iter()
         .map(|g| (g.key.clone(), g))
@@ -226,7 +282,9 @@ pub async fn provider_health(State(st): St, headers: HeaderMap) -> Result<Json<V
                 "id": t.id, "provider": t.provider_name, "model": t.upstream_model,
                 "breaker": state, "ewma_ttft_ms": t.ewma_ttft_ms(),
             }));
-            let e = by_provider.entry(t.provider_name.clone()).or_insert_with(|| ("closed".into(), vec![]));
+            let e = by_provider
+                .entry(t.provider_name.clone())
+                .or_insert_with(|| ("closed".into(), vec![]));
             e.0 = worst(&e.0, state);
             if let Some(l) = t.ewma_ttft_ms() {
                 e.1.push(l);
@@ -236,8 +294,15 @@ pub async fn provider_health(State(st): St, headers: HeaderMap) -> Result<Json<V
     let mut providers: Vec<Value> = by_provider
         .into_iter()
         .map(|(name, (breaker, lat))| {
-            let rate = recent.get(&name).map(|g| g.errors as f64 / g.requests.max(1) as f64).unwrap_or(0.0);
-            let ewma = if lat.is_empty() { 0.0 } else { lat.iter().sum::<f64>() / lat.len() as f64 };
+            let rate = recent
+                .get(&name)
+                .map(|g| g.errors as f64 / g.requests.max(1) as f64)
+                .unwrap_or(0.0);
+            let ewma = if lat.is_empty() {
+                0.0
+            } else {
+                lat.iter().sum::<f64>() / lat.len() as f64
+            };
             json!({"name": name, "breaker": breaker, "ewma_ttft_ms": ewma, "error_rate": rate})
         })
         .collect();

@@ -34,7 +34,10 @@ pub struct AppState {
 impl AppState {
     /// Build state from config using the platform modules (cache, guardrails, observability).
     pub async fn build(cfg: Config) -> anyhow::Result<Arc<Self>> {
-        let redis_url = std::env::var("REDIS_URL").ok().filter(|s| !s.is_empty()).or_else(|| cfg.server.redis_url.clone());
+        let redis_url = std::env::var("REDIS_URL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| cfg.server.redis_url.clone());
         let telemetry = crate::observability::init(&cfg.observability);
         let pipeline = Pipeline {
             cache: crate::cache::build(&cfg.cache, redis_url.as_deref()),
@@ -44,9 +47,15 @@ impl AppState {
         Self::build_with(cfg, pipeline, redis_url).await
     }
 
-    pub async fn build_with(cfg: Config, pipeline: Pipeline, redis_url: Option<String>) -> anyhow::Result<Arc<Self>> {
+    pub async fn build_with(
+        cfg: Config,
+        pipeline: Pipeline,
+        redis_url: Option<String>,
+    ) -> anyhow::Result<Arc<Self>> {
         let store = Store::open(&cfg.server.database_url).await?;
-        let keys = KeyCache::load(store.clone()).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        let keys = KeyCache::load(store.clone())
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         let pricing = Arc::new(Pricing::load(Path::new(&cfg.server.pricing_file))?);
         let http = reqwest::Client::builder()
             .pool_idle_timeout(std::time::Duration::from_secs(90))
@@ -113,13 +122,27 @@ struct RouterEmbedder {
 #[async_trait]
 impl Embedder for RouterEmbedder {
     async fn embed(&self, model: &str, input: &str) -> Result<Vec<f32>, GatewayError> {
-        let route = self.router.resolve(model).ok_or_else(|| GatewayError::ModelNotFound(model.to_string()))?;
+        let route = self
+            .router
+            .resolve(model)
+            .ok_or_else(|| GatewayError::ModelNotFound(model.to_string()))?;
         let body = serde_json::json!({"model": model, "input": input});
-        let done = exec::execute_embeddings(&self.cfg, self.telemetry.as_ref(), "embed-internal", &route, &body).await?;
+        let done = exec::execute_embeddings(
+            &self.cfg,
+            self.telemetry.as_ref(),
+            "embed-internal",
+            &route,
+            &body,
+        )
+        .await?;
         done.value
             .pointer("/data/0/embedding")
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_f64().map(|f| f as f32))
+                    .collect()
+            })
             .ok_or_else(|| GatewayError::Internal("embedding response missing vector".into()))
     }
 }

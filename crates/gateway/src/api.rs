@@ -3,9 +3,7 @@
 use crate::budget::Reservation;
 use crate::error::GatewayError;
 use crate::keys::VirtualKey;
-use crate::pipeline::{
-    BeforeOutcome, CacheStatus, CachedResponse, RequestContext, RequestEvent,
-};
+use crate::pipeline::{BeforeOutcome, CacheStatus, CachedResponse, RequestContext, RequestEvent};
 use crate::providers::UpstreamBody;
 use crate::state::AppState;
 use crate::store::RequestRecord;
@@ -64,11 +62,19 @@ fn gw_headers(
     }
     if let Some((l, r)) = rl.rpm {
         set(h, "x-ratelimit-limit-requests", &l.to_string());
-        set(h, "x-ratelimit-remaining-requests", &(r.max(0.0) as u64).to_string());
+        set(
+            h,
+            "x-ratelimit-remaining-requests",
+            &(r.max(0.0) as u64).to_string(),
+        );
     }
     if let Some((l, r)) = rl.tpm {
         set(h, "x-ratelimit-limit-tokens", &l.to_string());
-        set(h, "x-ratelimit-remaining-tokens", &(r.max(0.0) as u64).to_string());
+        set(
+            h,
+            "x-ratelimit-remaining-tokens",
+            &(r.max(0.0) as u64).to_string(),
+        );
     }
 }
 
@@ -81,13 +87,7 @@ struct Trace {
     preview: String,
 }
 
-fn log_record(
-    st: &AppState,
-    key: &VirtualKey,
-    rid: &str,
-    ev: &RequestEvent,
-    preview: String,
-) {
+fn log_record(st: &AppState, key: &VirtualKey, rid: &str, ev: &RequestEvent, preview: String) {
     let rec = RequestRecord {
         id: rid.to_string(),
         ts: now_ms(),
@@ -119,7 +119,13 @@ fn preview_of(st: &AppState, req: &ChatRequest) -> String {
     st.pipeline.redact(&clipped)
 }
 
-fn error_event(rid: &str, key: &VirtualKey, trace: &Trace, started: Instant, e: &GatewayError) -> RequestEvent {
+fn error_event(
+    rid: &str,
+    key: &VirtualKey,
+    trace: &Trace,
+    started: Instant,
+    e: &GatewayError,
+) -> RequestEvent {
     RequestEvent {
         request_id: rid.to_string(),
         key_id: key.id.clone(),
@@ -170,7 +176,9 @@ struct Outcome {
 }
 
 async fn settle(st: Arc<AppState>, info: SettleInfo, out: Outcome) -> f64 {
-    let cost = st.pricing.cost_usd(&info.provider, &info.upstream_model, out.usage);
+    let cost = st
+        .pricing
+        .cost_usd(&info.provider, &info.upstream_model, out.usage);
     st.budgets.settle(&info.key.id, info.reservation, cost);
     if let Some((name, cap, charged)) = &info.tpm {
         let delta = *charged as i64 - out.usage.total_tokens as i64;
@@ -204,8 +212,16 @@ async fn settle(st: Arc<AppState>, info: SettleInfo, out: Outcome) -> f64 {
     } else {
         None
     };
-    st.pipeline.after_response(&info.ctx, &info.req, entry, &ev).await;
-    log_record(&st, &info.key, &info.ctx.request_id, &ev, info.trace_preview);
+    st.pipeline
+        .after_response(&info.ctx, &info.req, entry, &ev)
+        .await;
+    log_record(
+        &st,
+        &info.key,
+        &info.ctx.request_id,
+        &ev,
+        info.trace_preview,
+    );
     cost
 }
 
@@ -222,7 +238,17 @@ pub async fn chat_completions(State(st): St, req: Request) -> Response {
         Err(_) => return error_response(&rid, GatewayError::PayloadTooLarge),
     };
     let mut trace = Trace::default();
-    match chat_inner(&st, key.clone(), parts.headers, bytes, &rid, started, &mut trace).await {
+    match chat_inner(
+        &st,
+        key.clone(),
+        parts.headers,
+        bytes,
+        &rid,
+        started,
+        &mut trace,
+    )
+    .await
+    {
         Ok(r) => r,
         Err(e) => {
             let ev = error_event(&rid, &key, &trace, started, &e);
@@ -247,24 +273,38 @@ async fn chat_inner(
     trace.model = req.model.clone();
     trace.stream = req.stream;
     if req.messages.is_empty() {
-        return Err(GatewayError::BadRequest("`messages` must be a non-empty array".into()));
+        return Err(GatewayError::BadRequest(
+            "`messages` must be a non-empty array".into(),
+        ));
     }
     trace.preview = preview_of(st, &req);
     if !key.model_allowed(&req.model) {
-        return Err(GatewayError::Forbidden(format!("model `{}` is not allowed for this key", req.model)));
+        return Err(GatewayError::Forbidden(format!(
+            "model `{}` is not allowed for this key",
+            req.model
+        )));
     }
     if let Some(cap) = key.max_tokens {
         req.clamp_output(cap);
     }
-    let route = st.router.resolve(&req.model).ok_or_else(|| GatewayError::ModelNotFound(req.model.clone()))?;
+    let route = st
+        .router
+        .resolve(&req.model)
+        .ok_or_else(|| GatewayError::ModelNotFound(req.model.clone()))?;
 
     let mut rl = RateInfo::default();
     if let Some(rpm) = key.rpm {
-        let d = st.limiter.try_take(&format!("{}:rpm", key.id), rpm, 1).await;
+        let d = st
+            .limiter
+            .try_take(&format!("{}:rpm", key.id), rpm, 1)
+            .await;
         rl.rpm = Some((rpm, d.remaining));
         if !d.allowed {
             st.pipeline.telemetry.rate_limited(&key.name, "requests");
-            return Err(GatewayError::RateLimited { kind: "requests", retry_after: d.retry_after });
+            return Err(GatewayError::RateLimited {
+                kind: "requests",
+                retry_after: d.retry_after,
+            });
         }
     }
 
@@ -290,7 +330,16 @@ async fn chat_inner(
         .unwrap_or(false);
 
     if let BeforeOutcome::CacheHit { entry, kind } = outcome {
-        return Ok(serve_cached(st, ctx, req, key, entry, kind.header_value(), rl, wants_usage));
+        return Ok(serve_cached(
+            st,
+            ctx,
+            req,
+            key,
+            entry,
+            kind.header_value(),
+            rl,
+            wants_usage,
+        ));
     }
 
     // Token budget (tokens per minute) and monthly USD budget, both before the call.
@@ -303,11 +352,16 @@ async fn chat_inner(
         rl.tpm = Some((tpm, d.remaining));
         if !d.allowed {
             st.pipeline.telemetry.rate_limited(&key.name, "tokens");
-            return Err(GatewayError::RateLimited { kind: "tokens", retry_after: d.retry_after });
+            return Err(GatewayError::RateLimited {
+                kind: "tokens",
+                retry_after: d.retry_after,
+            });
         }
         tpm_state = Some((name, tpm, charge.min(tpm)));
     }
-    let est_out = req.output_cap().unwrap_or(st.cfg.server.default_max_output_tokens);
+    let est_out = req
+        .output_cap()
+        .unwrap_or(st.cfg.server.default_max_output_tokens);
     let estimate = route.estimate_cost(Usage::new(est_input, est_out));
     let reservation = match st.budgets.reserve(&key, estimate, now_ms()).await {
         Ok(r) => r,
@@ -319,7 +373,14 @@ async fn chat_inner(
         }
     };
 
-    let exec = crate::exec::execute_chat(&st.cfg.routing, st.pipeline.telemetry.as_ref(), rid, &route, &req).await;
+    let exec = crate::exec::execute_chat(
+        &st.cfg.routing,
+        st.pipeline.telemetry.as_ref(),
+        rid,
+        &route,
+        &req,
+    )
+    .await;
     let done = match exec {
         Ok(d) => d,
         Err(e) => {
@@ -356,8 +417,18 @@ async fn chat_inner(
                 Usage::new(est_input, (out_chars as u64 / 4).max(1))
             });
             let mut headers = HeaderMap::new();
-            let cost = st.pricing.cost_usd(&info.provider, &info.upstream_model, usage);
-            gw_headers(&mut headers, rid, &info.provider, &info.upstream_model, cache_hdr, Some(cost), &rl);
+            let cost = st
+                .pricing
+                .cost_usd(&info.provider, &info.upstream_model, usage);
+            gw_headers(
+                &mut headers,
+                rid,
+                &info.provider,
+                &info.upstream_model,
+                cache_hdr,
+                Some(cost),
+                &rl,
+            );
             let out = Outcome {
                 status: 200,
                 usage,
@@ -372,12 +443,23 @@ async fn chat_inner(
         }
         UpstreamBody::Stream(s) => {
             let mut headers = HeaderMap::new();
-            gw_headers(&mut headers, rid, &info.provider, &info.upstream_model, cache_hdr, None, &rl);
+            gw_headers(
+                &mut headers,
+                rid,
+                &info.provider,
+                &info.upstream_model,
+                cache_hdr,
+                None,
+                &rl,
+            );
             let guard = StreamGuard::new(st.clone(), info, done.ttft, target);
             let body = Body::from_stream(sse_body(guard, s, wants_usage));
             let mut resp = Response::new(body);
             let h = resp.headers_mut();
-            h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+            h.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/event-stream"),
+            );
             h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
             h.extend(headers);
             Ok(resp)
@@ -403,7 +485,12 @@ struct StreamGuard {
 }
 
 impl StreamGuard {
-    fn new(st: Arc<AppState>, info: SettleInfo, ttft: Duration, target: Arc<crate::router::Target>) -> Self {
+    fn new(
+        st: Arc<AppState>,
+        info: SettleInfo,
+        ttft: Duration,
+        target: Arc<crate::router::Target>,
+    ) -> Self {
         Self {
             st,
             info: Some(info),
@@ -423,7 +510,9 @@ impl StreamGuard {
 
     /// Inspect one chunk; returns true when it is a usage-only chunk.
     fn observe(&mut self, chunk: &str) -> bool {
-        let Ok(v) = serde_json::from_str::<Value>(chunk) else { return false };
+        let Ok(v) = serde_json::from_str::<Value>(chunk) else {
+            return false;
+        };
         if self.id.is_none() {
             self.id = v.get("id").and_then(Value::as_str).map(str::to_string);
             self.model = v.get("model").and_then(Value::as_str).map(str::to_string);
@@ -453,14 +542,18 @@ impl StreamGuard {
 impl Drop for StreamGuard {
     fn drop(&mut self) {
         let Some(info) = self.info.take() else { return };
-        let usage = self.usage.unwrap_or_else(|| Usage::new(info.est_input, (self.out_chars as u64 / 4).max(1)));
+        let usage = self
+            .usage
+            .unwrap_or_else(|| Usage::new(info.est_input, (self.out_chars as u64 / 4).max(1)));
         let (status, error_type) = match (&self.error, self.completed) {
             (Some(_), _) => (502, Some("upstream_error".to_string())),
             (None, false) => (499, Some("client_cancelled".to_string())),
             (None, true) => (200, None),
         };
         if self.error.is_some() {
-            self.target.breaker.on_failure(crate::breaker::Permit::Allowed, Instant::now());
+            self.target
+                .breaker
+                .on_failure(crate::breaker::Permit::Allowed, Instant::now());
         }
         let cache_body = (info.cacheable && self.completed && !self.saw_tools).then(|| {
             json!({
@@ -472,7 +565,13 @@ impl Drop for StreamGuard {
                 "usage": usage.to_value(),
             })
         });
-        let out = Outcome { status, usage, ttft: Some(self.ttft), error_type, cache_body };
+        let out = Outcome {
+            status,
+            usage,
+            ttft: Some(self.ttft),
+            error_type,
+            cache_body,
+        };
         let st = self.st.clone();
         match tokio::runtime::Handle::try_current() {
             Ok(h) => {
@@ -524,11 +623,23 @@ fn st_tap(st: &AppState, ctx: &RequestContext, chunk: &str) {
 
 /// Split a cached completion into OpenAI stream chunks.
 pub fn replay_chunks(body: &Value, include_usage: bool) -> Vec<String> {
-    let id = body.get("id").and_then(Value::as_str).unwrap_or("chatcmpl-cached");
+    let id = body
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("chatcmpl-cached");
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
-    let created = body.get("created").and_then(Value::as_u64).unwrap_or_else(unix_now);
-    let msg = body.pointer("/choices/0/message").cloned().unwrap_or(Value::Null);
-    let finish = body.pointer("/choices/0/finish_reason").and_then(Value::as_str).unwrap_or("stop");
+    let created = body
+        .get("created")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(unix_now);
+    let msg = body
+        .pointer("/choices/0/message")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let finish = body
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+        .unwrap_or("stop");
     let mk = |delta: Value, fin: Option<&str>| {
         json!({"id":id,"object":"chat.completion.chunk","created":created,"model":model,
             "choices":[{"index":0,"delta":delta,"finish_reason":fin}]})
@@ -538,7 +649,10 @@ pub fn replay_chunks(body: &Value, include_usage: bool) -> Vec<String> {
     if let Some(text) = msg.get("content").and_then(Value::as_str) {
         let chars: Vec<char> = text.chars().collect();
         for piece in chars.chunks(24) {
-            out.push(mk(json!({"content": piece.iter().collect::<String>()}), None));
+            out.push(mk(
+                json!({"content": piece.iter().collect::<String>()}),
+                None,
+            ));
         }
     }
     if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
@@ -598,7 +712,15 @@ fn serve_cached(
     st.pipeline.telemetry.request_finished(&ev);
     log_record(st, &key, &ctx.request_id, &ev, preview);
     let mut headers = HeaderMap::new();
-    gw_headers(&mut headers, &ctx.request_id, &entry.provider, &entry.model, cache_hdr, Some(0.0), &rl);
+    gw_headers(
+        &mut headers,
+        &ctx.request_id,
+        &entry.provider,
+        &entry.model,
+        cache_hdr,
+        Some(0.0),
+        &rl,
+    );
     let mut resp = if ctx.stream {
         let chunks = replay_chunks(&entry.body, wants_usage);
         let s = futures::stream::iter(
@@ -608,8 +730,12 @@ fn serve_cached(
                 .chain(std::iter::once(Ok(Bytes::from_static(b"data: [DONE]\n\n")))),
         );
         let mut r = Response::new(Body::from_stream(s));
-        r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        r.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/event-stream"),
+        );
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         r
     } else {
         Json(entry.body).into_response()
@@ -654,21 +780,41 @@ async fn embeddings_inner(
         .map_err(|e| GatewayError::BadRequest(format!("invalid request body: {e}")))?;
     trace.model = req.model.clone();
     if !key.model_allowed(&req.model) {
-        return Err(GatewayError::Forbidden(format!("model `{}` is not allowed for this key", req.model)));
+        return Err(GatewayError::Forbidden(format!(
+            "model `{}` is not allowed for this key",
+            req.model
+        )));
     }
-    let route = st.router.resolve(&req.model).ok_or_else(|| GatewayError::ModelNotFound(req.model.clone()))?;
+    let route = st
+        .router
+        .resolve(&req.model)
+        .ok_or_else(|| GatewayError::ModelNotFound(req.model.clone()))?;
     let mut rl = RateInfo::default();
     if let Some(rpm) = key.rpm {
-        let d = st.limiter.try_take(&format!("{}:rpm", key.id), rpm, 1).await;
+        let d = st
+            .limiter
+            .try_take(&format!("{}:rpm", key.id), rpm, 1)
+            .await;
         rl.rpm = Some((rpm, d.remaining));
         if !d.allowed {
             st.pipeline.telemetry.rate_limited(&key.name, "requests");
-            return Err(GatewayError::RateLimited { kind: "requests", retry_after: d.retry_after });
+            return Err(GatewayError::RateLimited {
+                kind: "requests",
+                retry_after: d.retry_after,
+            });
         }
     }
     let reservation = st.budgets.reserve(key, 0.0, now_ms()).await?;
     let body: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
-    let done = match crate::exec::execute_embeddings(&st.cfg.routing, st.pipeline.telemetry.as_ref(), rid, &route, &body).await {
+    let done = match crate::exec::execute_embeddings(
+        &st.cfg.routing,
+        st.pipeline.telemetry.as_ref(),
+        rid,
+        &route,
+        &body,
+    )
+    .await
+    {
         Ok(d) => d,
         Err(e) => {
             st.budgets.settle(&key.id, reservation, 0.0);
@@ -683,7 +829,9 @@ async fn embeddings_inner(
         .unwrap_or(0);
     let usage = Usage::new(tokens, 0);
     let t = &done.target;
-    let cost = st.pricing.cost_usd(&t.provider_name, &t.upstream_model, usage);
+    let cost = st
+        .pricing
+        .cost_usd(&t.provider_name, &t.upstream_model, usage);
     st.budgets.settle(&key.id, reservation, cost);
     let ev = RequestEvent {
         request_id: rid.to_string(),
@@ -706,7 +854,15 @@ async fn embeddings_inner(
     st.pipeline.telemetry.request_finished(&ev);
     log_record(st, key, rid, &ev, String::new());
     let mut resp = Json(done.value).into_response();
-    gw_headers(resp.headers_mut(), rid, &t.provider_name, &t.upstream_model, "miss", Some(cost), &rl);
+    gw_headers(
+        resp.headers_mut(),
+        rid,
+        &t.provider_name,
+        &t.upstream_model,
+        "miss",
+        Some(cost),
+        &rl,
+    );
     Ok(resp)
 }
 

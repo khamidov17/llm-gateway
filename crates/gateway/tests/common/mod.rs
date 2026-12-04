@@ -18,7 +18,9 @@ pub struct Gateway {
 }
 
 pub async fn mock(cfg: MockConfig) -> (String, Shared) {
-    let (addr, m) = mock_upstream::spawn(cfg, "127.0.0.1:0".parse::<SocketAddr>().unwrap()).await.unwrap();
+    let (addr, m) = mock_upstream::spawn(cfg, "127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     (format!("http://{addr}/v1"), m)
 }
 
@@ -29,18 +31,34 @@ pub async fn gateway(toml_body: &str) -> Gateway {
 }
 
 pub async fn gateway_with(toml_body: &str, pipeline: Pipeline) -> Gateway {
+    gateway_opts(
+        "pricing_file = \"/nonexistent/pricing.toml\"",
+        toml_body,
+        pipeline,
+    )
+    .await
+}
+
+/// `server_extra` lines are added to the `[server]` section.
+pub async fn gateway_opts(server_extra: &str, toml_body: &str, pipeline: Pipeline) -> Gateway {
     let text = format!(
-        "[server]\nadmin_token = \"{ADMIN}\"\ndatabase_url = \"sqlite::memory:\"\npricing_file = \"/nonexistent/pricing.toml\"\n\n{toml_body}"
+        "[server]\nadmin_token = \"{ADMIN}\"\ndatabase_url = \"sqlite::memory:\"\n{server_extra}\n\n{toml_body}"
     );
     let cfg = Config::parse(&text).expect("test config");
-    let st = AppState::build_with(cfg, pipeline, None).await.expect("state");
+    let st = AppState::build_with(cfg, pipeline, None)
+        .await
+        .expect("state");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let st2 = st.clone();
     tokio::spawn(async move {
         let _ = llm_gateway::server::serve(st2, listener, std::future::pending()).await;
     });
-    Gateway { base: format!("http://{addr}"), state: st, http: reqwest::Client::new() }
+    Gateway {
+        base: format!("http://{addr}"),
+        state: st,
+        http: reqwest::Client::new(),
+    }
 }
 
 impl Gateway {
@@ -54,7 +72,10 @@ impl Gateway {
             .await
             .unwrap();
         assert_eq!(r.status(), 201, "create key failed");
-        r.json::<Value>().await.unwrap()["key"].as_str().unwrap().to_string()
+        r.json::<Value>().await.unwrap()["key"]
+            .as_str()
+            .unwrap()
+            .to_string()
     }
 
     pub async fn chat(&self, key: &str, body: Value) -> reqwest::Response {
@@ -89,7 +110,9 @@ pub fn provider_toml(name: &str, base: &str) -> String {
 }
 
 /// Wait until `f` returns true (polling), up to ~3 seconds.
-pub async fn eventually<F: FnMut() -> Fut, Fut: std::future::Future<Output = bool>>(mut f: F) -> bool {
+pub async fn eventually<F: FnMut() -> Fut, Fut: std::future::Future<Output = bool>>(
+    mut f: F,
+) -> bool {
     for _ in 0..60 {
         if f().await {
             return true;
@@ -97,4 +120,29 @@ pub async fn eventually<F: FnMut() -> Fut, Fut: std::future::Future<Output = boo
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     false
+}
+
+/// Collect an SSE body into its `data:` payloads.
+pub async fn sse_payloads(r: reqwest::Response) -> Vec<String> {
+    let text = r.text().await.unwrap();
+    text.split("\n\n")
+        .filter_map(|e| e.trim().strip_prefix("data: ").map(str::to_string))
+        .collect()
+}
+
+/// Single-alias config with the given (provider name, base url) targets in priority order.
+pub fn alias_toml(targets: &[(&str, &str)], routing: &str) -> String {
+    let mut s = String::from(routing);
+    s.push('\n');
+    for (n, b) in targets {
+        s.push_str(&provider_toml(n, b));
+    }
+    s.push_str("[models.fast]\n");
+    for (i, (n, _)) in targets.iter().enumerate() {
+        s.push_str(&format!(
+            "[[models.fast.targets]]\nprovider = \"{n}\"\nmodel = \"mock-model\"\npriority = {}\n",
+            i + 1
+        ));
+    }
+    s
 }

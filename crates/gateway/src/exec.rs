@@ -28,7 +28,10 @@ pub struct Executed<T> {
 /// Exponential backoff with full jitter: random in `[0, min(max, base * 2^attempt)]`,
 /// but never below half of the exponential step so retries still spread out.
 pub fn backoff(cfg: &RoutingConfig, attempt: u32, rng: &mut impl Rng) -> Duration {
-    let exp = cfg.base_backoff_ms.saturating_mul(1u64 << attempt.min(16)).min(cfg.max_backoff_ms);
+    let exp = cfg
+        .base_backoff_ms
+        .saturating_mul(1u64 << attempt.min(16))
+        .min(cfg.max_backoff_ms);
     let ms = rng.gen_range(exp / 2..=exp.max(1));
     Duration::from_millis(ms)
 }
@@ -82,14 +85,23 @@ where
                     tel.attempt_finished(&ev);
                     notify(tel, &target, target.breaker.on_success(permit));
                     target.record_latency(dur, cfg.ewma_alpha);
-                    return Ok(Executed { value, target, attempts, ttft: dur });
+                    return Ok(Executed {
+                        value,
+                        target,
+                        attempts,
+                        ttft: dur,
+                    });
                 }
                 Err(e) => {
                     ev.status = e.status;
                     ev.error_kind = Some(e.label());
                     tel.attempt_finished(&ev);
                     if e.counts_against_breaker() {
-                        notify(tel, &target, target.breaker.on_failure(permit, Instant::now()));
+                        notify(
+                            tel,
+                            &target,
+                            target.breaker.on_failure(permit, Instant::now()),
+                        );
                     } else {
                         target.breaker.release(permit);
                     }
@@ -125,25 +137,41 @@ fn elapsed_err() -> UpstreamError {
 }
 
 /// One chat attempt: enforces timeouts and, for streams, waits for the first chunk.
-async fn chat_attempt(target: Arc<Target>, req: &ChatRequest, headers: HeaderMap) -> Result<UpstreamBody, UpstreamError> {
-    let call = Call { model: &target.upstream_model, req, headers };
+async fn chat_attempt(
+    target: Arc<Target>,
+    req: &ChatRequest,
+    headers: HeaderMap,
+) -> Result<UpstreamBody, UpstreamError> {
+    let call = Call {
+        model: &target.upstream_model,
+        req,
+        headers,
+    };
     if !req.stream {
-        return tokio::time::timeout(target.timeout, target.provider.chat(&call)).await.map_err(|_| elapsed_err())?;
+        return tokio::time::timeout(target.timeout, target.provider.chat(&call))
+            .await
+            .map_err(|_| elapsed_err())?;
     }
     let first = async {
         match target.provider.chat(&call).await? {
             UpstreamBody::Complete(v) => Ok(UpstreamBody::Complete(v)),
             UpstreamBody::Stream(mut s) => match s.next().await {
-                None => Err(UpstreamError::new(ErrorKind::Protocol, "upstream closed the stream before any data")),
+                None => Err(UpstreamError::new(
+                    ErrorKind::Protocol,
+                    "upstream closed the stream before any data",
+                )),
                 Some(Err(e)) => Err(e),
                 Some(Ok(first)) => {
-                    let rest: ChunkStream = Box::pin(futures::stream::once(async { Ok(first) }).chain(s));
+                    let rest: ChunkStream =
+                        Box::pin(futures::stream::once(async { Ok(first) }).chain(s));
                     Ok(UpstreamBody::Stream(rest))
                 }
             },
         }
     };
-    tokio::time::timeout(target.first_token_timeout, first).await.map_err(|_| elapsed_err())?
+    tokio::time::timeout(target.first_token_timeout, first)
+        .await
+        .map_err(|_| elapsed_err())?
 }
 
 pub async fn execute_chat(
@@ -186,9 +214,14 @@ pub async fn execute_embeddings(
     body: &Value,
 ) -> Result<Executed<Value>, GatewayError> {
     run(cfg, tel, request_id, route, |target, headers| async move {
-        tokio::time::timeout(target.timeout, target.provider.embeddings(&target.upstream_model, body, headers))
-            .await
-            .map_err(|_| elapsed_err())?
+        tokio::time::timeout(
+            target.timeout,
+            target
+                .provider
+                .embeddings(&target.upstream_model, body, headers),
+        )
+        .await
+        .map_err(|_| elapsed_err())?
     })
     .await
 }
@@ -201,7 +234,11 @@ mod tests {
 
     #[test]
     fn backoff_grows_and_caps() {
-        let cfg = RoutingConfig { base_backoff_ms: 100, max_backoff_ms: 1000, ..Default::default() };
+        let cfg = RoutingConfig {
+            base_backoff_ms: 100,
+            max_backoff_ms: 1000,
+            ..Default::default()
+        };
         let mut rng = StdRng::seed_from_u64(7);
         for _ in 0..50 {
             let a0 = backoff(&cfg, 0, &mut rng).as_millis();

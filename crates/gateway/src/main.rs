@@ -7,7 +7,12 @@ use std::path::PathBuf;
 #[command(name = "llm-gateway", version, about = "OpenAI-compatible LLM gateway")]
 struct Args {
     /// Path to the TOML config file.
-    #[arg(short, long, env = "GATEWAY_CONFIG", default_value = "config/gateway.toml")]
+    #[arg(
+        short,
+        long,
+        env = "GATEWAY_CONFIG",
+        default_value = "config/gateway.toml"
+    )]
     config: PathBuf,
     /// Override the listen address.
     #[arg(long, env = "GATEWAY_LISTEN")]

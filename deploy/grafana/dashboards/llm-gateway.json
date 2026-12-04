@@ -219,7 +219,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (model) (rate(llm_gateway_cost_usd_total[5m])) * 3600",
+     "expr": "sum by (model) (rate(llm_gateway_cost_micro_usd_total[5m])) * 3600 / 1e6",
      "legendFormat": "{{model}}",
      "datasource": {
       "type": "prometheus",

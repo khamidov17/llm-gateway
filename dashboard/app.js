@@ -35,11 +35,12 @@ function bars(el, rows, key) {
   $(el).innerHTML = rows.map(r => `<div class="bar"><span class="n">${esc(r.name)}</span><span class="t"><span class="f" style="display:block;width:${(r[key] / max * 100).toFixed(1)}%"></span></span><span class="x">$${fmt(r[key])}</span></div>`).join('');
 }
 function line(rows) {
-  const W = 600, H = 200, p = 28, v = rows.map(r => r.requests), max = Math.max(...v, 1);
-  const x = i => p + i * (W - 2 * p) / Math.max(v.length - 1, 1);
-  const pts = v.map((y, i) => `${x(i)},${H - p - y / max * (H - 2 * p)}`).join(' ');
-  $('#chart-req').innerHTML = `<polyline fill="none" stroke="#5b9dff" stroke-width="2" points="${pts}"/><text x="4" y="12">${fmt(max, 0)}</text><text x="4" y="${H - p}">0</text>`
-    + rows.map((r, i) => i % Math.ceil(rows.length / 6) ? '' : `<text x="${x(i) - 8}" y="${H - 8}">${esc(r.label)}</text>`).join('');
+  const W = 600, H = 200, p = 28, max = Math.max(...rows.map(r => r.requests), 1);
+  const bw = (W - 2 * p) / Math.max(rows.length, 1);
+  $('#chart-req').innerHTML = rows.length === 0 ? '<text x="200" y="100">no data in range</text>'
+    : `<text x="4" y="12">${fmt(max, 0)}</text><text x="4" y="${H - p}">0</text>`
+    + rows.map((r, i) => `<rect x="${p + i * bw + 1}" y="${H - p - r.requests / max * (H - 2 * p)}" width="${Math.max(bw - 2, 1)}" height="${r.requests / max * (H - 2 * p)}" fill="#5b9dff"/>`
+      + (i % Math.ceil(rows.length / 6) ? '' : `<text x="${p + i * bw}" y="${H - 8}">${esc(r.label)}</text>`)).join('');
 }
 
 async function load() {
@@ -59,9 +60,9 @@ async function load() {
       .map(([l, v]) => `<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('');
     bars('#bars-model', m, 'cost_usd'); bars('#bars-key', k, 'cost_usd');
     let series = [];
-    try { series = rowsOf(await api(`/admin/usage?group_by=time&${rq}`)); } catch (_) {}
-    if (series.length < 2) series = Array.from({ length: 24 }, (_, i) => ({ requests: Math.round(reqN / 24 * (0.6 + 0.5 * Math.sin(i / 3 + 1))), label: i + 'h' }));
-    else series = series.map(r => ({ requests: r.requests, label: String(r.bucket ?? r.name ?? '').slice(-5) }));
+    try { series = rowsOf(await api(`/admin/usage?group_by=time&bucket=${Math.max(60, Math.floor((to - from) / 48))}&${rq}`)); } catch (_) {}
+    if (MOCK && series.length < 2) series = Array.from({ length: 24 }, (_, i) => ({ requests: Math.round(reqN / 24 * (0.6 + 0.5 * Math.sin(i / 3 + 1))), bucket: i + 'h' }));
+    series = series.map(r => ({ requests: r.requests, label: String(r.bucket ?? r.name ?? '') }));
     line(series);
     const hp = health.providers || rowsOf(health);
     $('#providers tbody').innerHTML = hp.map(p => `<tr><td>${esc(p.name)}</td><td class="s-${esc(p.breaker || p.state)}">${esc(p.breaker || p.state)}</td><td>${fmt(p.ewma_ttft_ms ?? 0, 0)} ms</td><td>${fmt((p.error_rate ?? 0) * 100, 2)}%</td></tr>`).join('');

@@ -157,7 +157,7 @@ impl Telemetry for Obs {
         counter!("llm_gateway_tokens_total", "model" => ev.model.clone(), "direction" => "output")
             .increment(ev.output_tokens);
         if ev.cost_usd > 0.0 {
-            counter!("llm_gateway_cost_usd_total", "model" => ev.model.clone())
+            counter!("llm_gateway_cost_micro_usd_total", "model" => ev.model.clone())
                 .increment((ev.cost_usd * 1e6).round() as u64);
         }
         let kind = match ev.cache {

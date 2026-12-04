@@ -1,0 +1,7 @@
+target/
+.env
+*.db
+*.db-*
+.DS_Store
+node_modules/
+bench/litellm-data/

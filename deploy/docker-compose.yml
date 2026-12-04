@@ -2,7 +2,11 @@ services:
   mock-upstream:
     build: { context: .., dockerfile: Dockerfile }
     entrypoint: ["/usr/local/bin/mock-upstream"]
-    command: ["--listen", "0.0.0.0:9000", "--latency-ms", "200", "--tokens", "50"]
+    environment:
+      MOCK_LISTEN: 0.0.0.0:9000
+      MOCK_LATENCY_MS: "200"
+      MOCK_STREAM_TOKENS: "50"
+      MOCK_TOKENS_PER_SEC: "250"
   redis:
     image: redis:7-alpine
   gateway:
@@ -10,7 +14,7 @@ services:
     command: ["--config", "/etc/llm-gateway/gateway.compose.toml"]
     environment:
       REDIS_URL: redis://redis:6379
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       GATEWAY_ADMIN_TOKEN: admin-dev-token
     volumes:
       - ./gateway.compose.toml:/etc/llm-gateway/gateway.compose.toml:ro

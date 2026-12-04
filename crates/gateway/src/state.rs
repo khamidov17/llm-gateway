@@ -59,7 +59,7 @@ impl AppState {
         let pricing = Arc::new(Pricing::load(Path::new(&cfg.server.pricing_file))?);
         let http = reqwest::Client::builder()
             .pool_idle_timeout(std::time::Duration::from_secs(90))
-            .pool_max_idle_per_host(256)
+            .pool_max_idle_per_host(4096)
             .tcp_nodelay(true)
             .connect_timeout(std::time::Duration::from_secs(10))
             .build()?;

@@ -18,3 +18,9 @@ enabled = true
 
 [observability]
 json_logs = true
+
+# Loopback connect bursts at c=500 on macOS (kern.ipc.somaxconn=128) cause spurious
+# connect resets; with a single target the default threshold (5) would open the breaker
+# and fast-fail everything. Raised for the benchmark only; see docs/benchmark.md.
+[routing.breaker]
+failure_threshold = 1000

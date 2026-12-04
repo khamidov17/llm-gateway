@@ -12,7 +12,7 @@ BIN=target/release
 PIDS=()
 cleanup() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; docker rm -f bench-litellm >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-ulimit -n 65536 || true
+ulimit -n 65536 || ulimit -n 10240 || true
 
 MOCK_LISTEN=0.0.0.0:9000 MOCK_LATENCY_MS=$LAT MOCK_STREAM_TOKENS=50 MOCK_TOKENS_PER_SEC=0 $BIN/mock-upstream >/dev/null 2>&1 &
 PIDS+=($!)
@@ -40,11 +40,14 @@ case $TARGET in
   *) echo "unknown target"; exit 1;;
 esac
 
-# warmup
-oha -z 3s -c 20 --no-tui -m POST -H "Authorization: $AUTH" -H 'Content-Type: application/json' -D "$BODY" "$URL" >/dev/null 2>&1 || true
+# stepped warmup so upstream connection pools fill without one huge connect burst
+# (macOS caps the listen backlog at kern.ipc.somaxconn=128)
+for WC in 20 100 250 500; do
+  oha -z 3s -c $WC --no-tui -m POST -H "Authorization: $AUTH" -H 'Content-Type: application/json' -D "$BODY" "$URL" >/dev/null 2>&1 || true
+done
 
 for C in $CONCS; do
-  TAG=$TARGET-$MODE-lat$LAT-c$C
+  TAG=$TARGET${TAGSUFFIX:-}-$MODE-lat$LAT-c$C
   RES=$OUT/$TAG.resources.txt; : >"$RES"
   (
     sleep 3

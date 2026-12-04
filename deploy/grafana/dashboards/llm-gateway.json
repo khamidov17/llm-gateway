@@ -284,7 +284,7 @@
     {
      "refId": "A",
      "expr": "llm_gateway_breaker_state",
-     "legendFormat": "{{provider}}/{{target}}",
+     "legendFormat": "{{target}}",
      "datasource": {
       "type": "prometheus",
       "uid": "prom"

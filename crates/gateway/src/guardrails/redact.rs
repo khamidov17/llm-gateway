@@ -17,7 +17,8 @@ struct Patterns {
 fn patterns() -> &'static Patterns {
     static P: OnceLock<Patterns> = OnceLock::new();
     P.get_or_init(|| Patterns {
-        email: Regex::new(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}").unwrap(),
+        email: Regex::new(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
+            .unwrap(),
         iban: Regex::new(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b").unwrap(),
         card: Regex::new(r"\b\d(?:[ -]?\d){12,18}\b").unwrap(),
         phone_intl: Regex::new(r"\+\d[\d ().\-]{7,17}\d").unwrap(),
@@ -74,12 +75,23 @@ pub fn iban_valid(s: &str) -> bool {
             'A'..='Z' => c as u32 - 'A' as u32 + 10,
             _ => return false,
         };
-        rem = if v >= 10 { (rem * 100 + v) % 97 } else { (rem * 10 + v) % 97 };
+        rem = if v >= 10 {
+            (rem * 100 + v) % 97
+        } else {
+            (rem * 10 + v) % 97
+        };
     }
     rem == 1
 }
 
-fn replace_with<F: Fn(&str) -> bool>(re: &Regex, text: &str, label: &str, ok: F, hits: &mut Vec<&'static str>, kind: &'static str) -> String {
+fn replace_with<F: Fn(&str) -> bool>(
+    re: &Regex,
+    text: &str,
+    label: &str,
+    ok: F,
+    hits: &mut Vec<&'static str>,
+    kind: &'static str,
+) -> String {
     re.replace_all(text, |c: &regex::Captures| {
         let m = &c[0];
         if ok(m) {
@@ -100,11 +112,25 @@ pub fn redact(text: &str) -> (String, Vec<&'static str>) {
     for re in &p.api_keys {
         t = replace_with(re, &t, "[API_KEY]", |_| true, &mut hits, "api_key");
     }
-    t = replace_with(&p.long_token, &t, "[API_KEY]", |m| m.chars().any(|c| c.is_ascii_digit()) && m.chars().any(|c| c.is_ascii_alphabetic()), &mut hits, "api_key");
+    t = replace_with(
+        &p.long_token,
+        &t,
+        "[API_KEY]",
+        |m| m.chars().any(|c| c.is_ascii_digit()) && m.chars().any(|c| c.is_ascii_alphabetic()),
+        &mut hits,
+        "api_key",
+    );
     t = replace_with(&p.email, &t, "[EMAIL]", |_| true, &mut hits, "email");
     t = replace_with(&p.iban, &t, "[IBAN]", iban_valid, &mut hits, "iban");
     t = replace_with(&p.card, &t, "[CARD]", luhn_valid, &mut hits, "card");
-    t = replace_with(&p.phone_intl, &t, "[PHONE]", |m| m.chars().filter(char::is_ascii_digit).count() >= 8, &mut hits, "phone");
+    t = replace_with(
+        &p.phone_intl,
+        &t,
+        "[PHONE]",
+        |m| m.chars().filter(char::is_ascii_digit).count() >= 8,
+        &mut hits,
+        "phone",
+    );
     t = replace_with(&p.phone_us, &t, "[PHONE]", |_| true, &mut hits, "phone");
     (t, hits)
 }
@@ -139,7 +165,8 @@ mod tests {
 
     #[test]
     fn redacts_email_phone_iban_keys() {
-        let (t, _) = redact("mail bob.smith+x@example.co.uk or call +44 20 7946 0958 or (415) 555-2671");
+        let (t, _) =
+            redact("mail bob.smith+x@example.co.uk or call +44 20 7946 0958 or (415) 555-2671");
         assert_eq!(t, "mail [EMAIL] or call [PHONE] or [PHONE]");
         let (t, _) = redact("iban GB82 WEST 1234 5698 7654 32 ok");
         assert_eq!(t, "iban [IBAN] ok");

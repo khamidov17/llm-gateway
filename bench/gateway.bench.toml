@@ -1,0 +1,20 @@
+[server]
+listen = "127.0.0.1:8080"
+database_url = "sqlite:///tmp/llm-gateway-bench.db?mode=rwc"
+dashboard_dir = "dashboard"
+pricing_file = "config/pricing.toml"
+
+[providers.mock]
+kind = "openai"
+base_url = "http://127.0.0.1:9000/v1"
+
+[models.fast]
+[[models.fast.targets]]
+provider = "mock"
+model = "mock-model"
+
+[cache]
+enabled = true
+
+[observability]
+json_logs = true

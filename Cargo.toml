@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/gateway", "crates/mock-upstream"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["khamidov17"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"

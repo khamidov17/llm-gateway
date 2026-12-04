@@ -1,7 +1,6 @@
 target/
-.env
 *.db
-*.db-*
+*.db-shm
+*.db-wal
 .DS_Store
-node_modules/
-bench/litellm-data/
+.env

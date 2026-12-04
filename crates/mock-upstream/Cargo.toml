@@ -1,0 +1,28 @@
+[package]
+name = "mock-upstream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Configurable OpenAI-format mock upstream for tests and benchmarks"
+
+[lib]
+name = "mock_upstream"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mock-upstream"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-stream = "0.3"
+axum = "0.7"
+clap = { version = "4", features = ["derive", "env"] }
+parking_lot = "0.12"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

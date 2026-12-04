@@ -161,6 +161,112 @@ mod tests {
         assert!(b.reserve(&k, 0.0, now).await.is_err());
     }
 
+    async fn pending(b: &Budgets, id: &str) -> (f64, f64) {
+        let st = b.state(id);
+        let g = st.lock();
+        (g.spent, g.reserved)
+    }
+
+    #[tokio::test]
+    async fn reservation_holds_budget_until_settled() {
+        let b = Budgets::new(Store::open("sqlite::memory:").await.unwrap());
+        let k = key(Some(1.0));
+        let now = 1_796_342_400_000;
+        let r = b.reserve(&k, 0.75, now).await.unwrap();
+        assert_eq!(r.amount, 0.75);
+        assert_eq!(pending(&b, &k.id).await, (0.0, 0.75));
+        // a second request that would not fit next to the reservation is refused
+        assert!(b.reserve(&k, 0.5, now).await.is_err());
+        // refused reservations leave no trace
+        assert_eq!(pending(&b, &k.id).await, (0.0, 0.75));
+    }
+
+    #[tokio::test]
+    async fn settle_refunds_the_difference() {
+        let b = Budgets::new(Store::open("sqlite::memory:").await.unwrap());
+        let k = key(Some(1.0));
+        let now = 1_796_342_400_000;
+        let r = b.reserve(&k, 0.75, now).await.unwrap();
+        // the call used only 0.125 of the 0.75 reserved
+        b.settle(&k.id, r, 0.125);
+        assert_eq!(pending(&b, &k.id).await, (0.125, 0.0));
+        // the refunded 0.625 is available again: 0.125 + 0.75 <= 1.0
+        let r2 = b.reserve(&k, 0.75, now).await.unwrap();
+        // a failed call is settled with 0 and refunds everything
+        b.settle(&k.id, r2, 0.0);
+        assert_eq!(pending(&b, &k.id).await, (0.125, 0.0));
+        assert_eq!(b.spent(&k.id, now).await, 0.125);
+    }
+
+    #[tokio::test]
+    async fn settle_with_actual_above_reservation_is_recorded() {
+        // Without a max_tokens bound the output can exceed the reserved default;
+        // the real cost is still charged.
+        let b = Budgets::new(Store::open("sqlite::memory:").await.unwrap());
+        let k = key(Some(1.0));
+        let now = 1_796_342_400_000;
+        let r = b.reserve(&k, 0.25, now).await.unwrap();
+        b.settle(&k.id, r, 0.5);
+        assert_eq!(pending(&b, &k.id).await, (0.5, 0.0));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn concurrent_reservations_never_exceed_the_limit() {
+        let b = Budgets::new(Store::open("sqlite::memory:").await.unwrap());
+        let k = Arc::new(key(Some(1.0)));
+        let now = 1_796_342_400_000;
+        let mut tasks = Vec::new();
+        for _ in 0..200 {
+            let (b, k) = (b.clone(), k.clone());
+            tasks.push(tokio::spawn(async move {
+                b.reserve(&k, 0.125, now).await.is_ok()
+            }));
+        }
+        let mut ok = 0;
+        for t in tasks {
+            ok += usize::from(t.await.unwrap());
+        }
+        // 1.0 / 0.125 = exactly 8 fit, however the 200 tasks interleave
+        assert_eq!(ok, 8);
+        assert_eq!(pending(&b, &k.id).await, (0.0, 1.0));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn concurrent_reserve_settle_cycles_never_overspend() {
+        // Each call reserves 0.25 and uses 0.125 (<= its reservation). Whatever the
+        // interleaving, spent + reserved must never exceed the limit.
+        let b = Budgets::new(Store::open("sqlite::memory:").await.unwrap());
+        let k = Arc::new(key(Some(1.0)));
+        let now = 1_796_342_400_000;
+        let mut tasks = Vec::new();
+        for _ in 0..64 {
+            let (b, k) = (b.clone(), k.clone());
+            tasks.push(tokio::spawn(async move {
+                let mut done = 0;
+                for _ in 0..20 {
+                    if let Ok(r) = b.reserve(&k, 0.25, now).await {
+                        let (spent, reserved) = pending(&b, &k.id).await;
+                        assert!(spent + reserved <= 1.0 + 1e-9, "{spent} + {reserved}");
+                        tokio::task::yield_now().await;
+                        b.settle(&k.id, r, 0.125);
+                        done += 1;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                done
+            }));
+        }
+        let mut done = 0;
+        for t in tasks {
+            done += t.await.unwrap();
+        }
+        let (spent, reserved) = pending(&b, &k.id).await;
+        assert_eq!(reserved, 0.0);
+        assert!(spent <= 1.0 + 1e-9, "spent {spent}");
+        assert_eq!(spent, done as f64 * 0.125);
+        assert!(done >= 1);
+    }
+
     #[tokio::test]
     async fn no_budget_is_unlimited() {
         let b = Budgets::new(Store::open("sqlite::memory:").await.unwrap());

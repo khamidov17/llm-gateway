@@ -509,6 +509,108 @@ async fn budget_exhaustion_returns_402() {
     let _ = std::fs::remove_file(dir);
 }
 
+/// Pricing file at $1000 per million tokens (one milli-dollar per token) for both models.
+fn pricing_file(tag: &str) -> std::path::PathBuf {
+    let p = std::env::temp_dir().join(format!("gw-pricing-{tag}-{}.toml", std::process::id()));
+    std::fs::write(
+        &p,
+        "[models.\"gpt-4o-mini\"]\ninput_per_mtok = 1000.0\noutput_per_mtok = 1000.0\n\
+         [models.\"mock-model\"]\ninput_per_mtok = 1000.0\noutput_per_mtok = 1000.0\n",
+    )
+    .unwrap();
+    p
+}
+
+#[tokio::test]
+async fn concurrent_requests_cannot_overspend_the_budget() {
+    let pricing = pricing_file("conc");
+    let (a, ma) = mock(MockConfig {
+        latency_ms: 300,
+        stream_tokens: 4,
+        ..Default::default()
+    })
+    .await;
+    let toml = alias_toml(&[("a", &a)], "").replace("mock-model", "gpt-4o-mini");
+    let gw = gateway_opts(
+        &format!("pricing_file = {:?}", pricing.display().to_string()),
+        &toml,
+        Pipeline::noop(),
+    )
+    .await;
+    // Reservation per call: 9 exact input tokens + 40 max output tokens = 49 milli-USD x 1 = $0.049.
+    // $0.12 fits two reservations but not three.
+    let key = gw
+        .create_key(json!({"name": "t", "monthly_budget_usd": 0.12}))
+        .await;
+    let mut body = msg("hello world");
+    body["model"] = json!("fast");
+    body["max_tokens"] = json!(40);
+    let gw = std::sync::Arc::new(gw);
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let (gw, key, body) = (gw.clone(), key.clone(), body.clone());
+        tasks.push(tokio::spawn(async move {
+            gw.chat(&key, body).await.status().as_u16()
+        }));
+    }
+    let mut statuses = Vec::new();
+    for t in tasks {
+        statuses.push(t.await.unwrap());
+    }
+    // All 8 overlapped inside the 300 ms upstream latency: exactly two were admitted.
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 200).count(),
+        2,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 402).count(),
+        6,
+        "{statuses:?}"
+    );
+    assert_eq!(ma.chat_requests(), 2);
+    // Settling refunded the unused part of each reservation (actual use was
+    // about 14 milli-USD, not 49): three more sequential calls still fit.
+    for _ in 0..3 {
+        assert_eq!(gw.chat(&key, body.clone()).await.status(), 200);
+    }
+    let _ = std::fs::remove_file(pricing);
+}
+
+#[tokio::test]
+async fn openai_models_are_reserved_with_exact_input_tokens() {
+    let pricing = pricing_file("exact");
+    let (a, ma) = mock(MockConfig {
+        stream_tokens: 4,
+        ..Default::default()
+    })
+    .await;
+    // 200 tokens of input for gpt-4o-mini ("hello" then " hello" x199); characters / 4
+    // would say about 300. Reservation = 3 + 1 + 200 + 3 + 10 = 217 tokens = $0.217
+    // exactly; the heuristic gives about $0.31. Budget $0.25 separates them.
+    let text = "hello ".repeat(200);
+    let text = text.trim_end();
+    let mut results = Vec::new();
+    for upstream in ["gpt-4o-mini", "mock-model"] {
+        let toml = alias_toml(&[("a", &a)], "").replace("mock-model", upstream);
+        let gw = gateway_opts(
+            &format!("pricing_file = {:?}", pricing.display().to_string()),
+            &toml,
+            Pipeline::noop(),
+        )
+        .await;
+        let key = gw
+            .create_key(json!({"name": "t", "monthly_budget_usd": 0.25}))
+            .await;
+        let mut body = msg(text);
+        body["max_tokens"] = json!(10);
+        results.push(gw.chat(&key, body).await.status().as_u16());
+    }
+    assert_eq!(results, vec![200, 402]);
+    assert_eq!(ma.chat_requests(), 1);
+    let _ = std::fs::remove_file(pricing);
+}
+
 #[tokio::test]
 async fn key_policies_allowed_models_and_max_tokens() {
     let (a, _ma) = mock(MockConfig::default()).await;

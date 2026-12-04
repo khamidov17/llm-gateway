@@ -5,8 +5,10 @@ use crate::error::GatewayError;
 use crate::keys::VirtualKey;
 use crate::pipeline::{BeforeOutcome, CacheStatus, CachedResponse, RequestContext, RequestEvent};
 use crate::providers::UpstreamBody;
+use crate::router::{Estimate, Route};
 use crate::state::AppState;
 use crate::store::RequestRecord;
+use crate::tokens::Method;
 use crate::types::{unix_now, ChatRequest, EmbeddingsRequest, Usage};
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
@@ -150,6 +152,26 @@ fn error_response(rid: &str, e: GatewayError) -> Response {
     let mut resp = e.into_response();
     set(resp.headers_mut(), "x-gateway-request-id", rid);
     resp
+}
+
+/// Prompts larger than this are tokenized on the blocking pool so a huge body
+/// cannot stall the async workers.
+const INLINE_TOKENIZE_MAX_BYTES: usize = 16 * 1024;
+
+async fn estimate_reservation(route: &Arc<Route>, req: &ChatRequest, out: u64) -> Estimate {
+    let size = req.estimate_input_tokens() as usize * 4;
+    if size <= INLINE_TOKENIZE_MAX_BYTES {
+        return route.estimate_reservation(req, out);
+    }
+    let (route2, req2) = (route.clone(), req.clone());
+    match tokio::task::spawn_blocking(move || route2.estimate_reservation(&req2, out)).await {
+        Ok(e) => e,
+        Err(_) => Estimate {
+            usd: route.estimate_cost(Usage::new(req.estimate_input_tokens(), out)),
+            input_tokens: req.estimate_input_tokens(),
+            method: Method::Heuristic,
+        },
+    }
 }
 
 /// Everything needed to account for a finished (or aborted) upstream call.
@@ -343,7 +365,29 @@ async fn chat_inner(
     }
 
     // Token budget (tokens per minute) and monthly USD budget, both before the call.
-    let est_input = req.estimate_input_tokens();
+    // Input tokens are counted with the target's tokenizer when a budget or token
+    // limit needs them (exact for OpenAI-family models, a marked heuristic for the
+    // rest); the output is reserved at its upper bound: the request's max_tokens
+    // (already clamped to the key's cap), else the configured default.
+    let est_out = req
+        .output_cap()
+        .unwrap_or(st.cfg.server.default_max_output_tokens);
+    let est = if key.monthly_budget_usd.is_some() || key.tpm.is_some() {
+        estimate_reservation(&route, &req, est_out).await
+    } else {
+        Estimate {
+            usd: 0.0,
+            input_tokens: req.estimate_input_tokens(),
+            method: Method::Heuristic,
+        }
+    };
+    let est_input = est.input_tokens;
+    tracing::debug!(
+        input_tokens = est_input,
+        count_method = est.method.as_str(),
+        reserve_usd = est.usd,
+        "pre-call estimate"
+    );
     let mut tpm_state = None;
     if let Some(tpm) = key.tpm {
         let charge = est_input + req.output_cap().unwrap_or(0);
@@ -359,11 +403,7 @@ async fn chat_inner(
         }
         tpm_state = Some((name, tpm, charge.min(tpm)));
     }
-    let est_out = req
-        .output_cap()
-        .unwrap_or(st.cfg.server.default_max_output_tokens);
-    let estimate = route.estimate_cost(Usage::new(est_input, est_out));
-    let reservation = match st.budgets.reserve(&key, estimate, now_ms()).await {
+    let reservation = match st.budgets.reserve(&key, est.usd, now_ms()).await {
         Ok(r) => r,
         Err(e) => {
             if let Some((n, c, ch)) = &tpm_state {

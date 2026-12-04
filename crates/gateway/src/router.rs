@@ -4,7 +4,8 @@ use crate::breaker::Breaker;
 use crate::config::{Config, Strategy};
 use crate::cost::{cost, Pricing};
 use crate::providers::{self, Provider};
-use crate::types::Usage;
+use crate::tokens::{count_chat_input, Method, TokenCount};
+use crate::types::{ChatRequest, Usage};
 use parking_lot::Mutex;
 use rand::Rng;
 use std::collections::HashMap;
@@ -127,6 +128,41 @@ impl Route {
             .map(|p| cost(p, usage))
             .fold(0.0, f64::max)
     }
+
+    /// Worst-case reservation for a request: each target's own tokenizer counts
+    /// the input (exactly for OpenAI-family models, heuristically otherwise) and
+    /// `output_upper_bound` output tokens are assumed. Returns the highest USD
+    /// figure over all targets, the highest input token count, and the least
+    /// reliable counting method that contributed.
+    pub fn estimate_reservation(&self, req: &ChatRequest, output_upper_bound: u64) -> Estimate {
+        let mut seen: HashMap<&str, TokenCount> = HashMap::new();
+        let mut est = Estimate {
+            usd: 0.0,
+            input_tokens: 0,
+            method: Method::Exact,
+        };
+        for t in &self.targets {
+            let c = *seen
+                .entry(t.upstream_model.as_str())
+                .or_insert_with(|| count_chat_input(&t.upstream_model, req));
+            est.input_tokens = est.input_tokens.max(c.tokens);
+            est.method = est.method.max(c.method);
+            if let Some(p) = t.price {
+                est.usd = est
+                    .usd
+                    .max(cost(p, Usage::new(c.tokens, output_upper_bound)));
+            }
+        }
+        est
+    }
+}
+
+/// Result of `Route::estimate_reservation`.
+#[derive(Debug, Clone, Copy)]
+pub struct Estimate {
+    pub usd: f64,
+    pub input_tokens: u64,
+    pub method: Method,
 }
 
 pub struct Router {

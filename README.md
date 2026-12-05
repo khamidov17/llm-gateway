@@ -6,7 +6,7 @@ A fast OpenAI-compatible gateway in Rust that sits between your apps and LLM pro
 
 ## Benchmark
 
-Same machine (Apple M2, 8 GB), same `mock-upstream` (fixed 200 ms latency), same load generator (`oha`, 20 s per point). Non-2xx / connection failures were 0 in every row below. The gateway rows were re-run after the latest changes; the LiteLLM rows are from the earlier session. Full tables, setup differences and caveats: [docs/benchmark.md](docs/benchmark.md).
+Same machine (Apple M2, 8 GB), same `mock-upstream` (fixed 200 ms latency), same load generator (`oha`, 20 s per point). Non-2xx responses were 0 in every row below; connection failures were 0 except as noted in the caveats. The gateway rows were re-run after the latest changes; the LiteLLM rows are from the earlier session. Full tables, setup differences and caveats: [docs/benchmark.md](docs/benchmark.md).
 
 **Non-streaming chat completions, 200 ms upstream**
 

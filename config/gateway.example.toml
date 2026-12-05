@@ -26,6 +26,16 @@ open_ms = 30000
 half_open_probes = 1
 panic_mode = true               # all targets open: still try the one opened longest ago
 
+[cache]
+enabled = true
+ttl_secs = 3600
+max_entries = 10000
+# semantic_backend = "redis"    # shared vector index in Redis Stack (needs REDIS_URL / server.redis_url); default "memory" (HNSW)
+# [cache.semantic]
+# embedding_model = "embed-small"
+# threshold = 0.95
+# max_entries_per_bucket = 1000
+
 [providers.openai]
 kind = "openai"
 base_url = "https://api.openai.com/v1"

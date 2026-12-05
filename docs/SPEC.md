@@ -24,17 +24,17 @@ One line: a fast OpenAI-compatible gateway in Rust that sits between apps and LL
 4. ROUTING AND RELIABILITY
 - Config defines model aliases, e.g. `fast` -> [groq/llama, openai/gpt-mini], each target with weight, priority and timeouts.
 - Strategies: priority with fallback, weighted random, lowest-latency (EWMA of time to first token), lowest-cost.
-- Retries with exponential backoff + jitter on 429/5xx/timeouts/connect errors, honouring Retry-After; per-target circuit breaker (closed/open/half-open); failover to the next target. For streams, failover only before the first byte is sent to the client.
+- Retries with exponential backoff + jitter on 429/5xx/timeouts/connect errors, honouring Retry-After; per-target circuit breaker (closed/open/half-open, opens on a failure rate over a rolling window with a minimum request volume, plus a panic mode that still tries the least-recently-opened target when all are open); failover to the next target. For streams, failover only before the first byte is sent to the client.
 - Request timeout and first-token timeout; client disconnect cancels the upstream request.
 - Connection pooling and HTTP/2 to upstreams.
 
 5. LIMITS AND BUDGETS
-- Per key: requests/min and tokens/min token buckets (in memory; Redis when REDIS_URL set, using an atomic Lua script), monthly USD budget checked before the call (estimate) and settled after (actual usage). 429 with Retry-After when exceeded; 402-style error body when the budget is spent.
+- Per key: requests/min and tokens/min token buckets (in memory; Redis when REDIS_URL set, using an atomic Lua script), monthly USD budget reserved atomically before the call (exact input tokens for OpenAI-family models, a marked heuristic for others, plus the max_tokens upper bound for output) and settled after with the actual cost, refunding the difference. 429 with Retry-After when exceeded; 402-style error body when the budget is spent.
 - Max tokens cap and allowed-model list per key.
 
 6. CACHE
 - Exact cache: key = hash of normalized request (model, messages, temperature, tools...), only for temperature 0 or when the client sends `x-gateway-cache: force`; TTL configurable; moka in memory or Redis. Streaming requests served from cache are replayed as a stream.
-- Semantic cache (opt-in per key): embed the last user message via the configured embeddings target, cosine similarity over an in-memory index (per model + system prompt hash), threshold configurable (default 0.95). Report hit rate and a false-hit check in the eval.
+- Semantic cache (opt-in per key): embed the last user message via the configured embeddings target, cosine similarity over an HNSW index (per key + model + system prompt hash), in memory or in Redis Stack (`semantic_backend = "redis"`), threshold configurable (default 0.95). Report hit rate and a false-hit check in the eval.
 
 7. GUARDRAILS
 - PII redaction for logs and the request log (emails, phone numbers, card numbers with Luhn check, IBANs, API-key-like strings); optional `redact_upstream` per key to mask PII before it leaves.

@@ -1,8 +1,8 @@
-# llm-gateway
+# rust-llm-gateway
 
 A fast OpenAI-compatible gateway in Rust that sits between your apps and LLM providers: routing and failover, rate limits and budgets, exact and semantic caching, PII and prompt-injection guardrails, and full observability (Prometheus, OpenTelemetry traces, JSON logs, a built-in dashboard).
 
-[![CI](https://github.com/khamidov17/llm-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/khamidov17/llm-gateway/actions/workflows/ci.yml) ![license MIT](https://img.shields.io/badge/license-MIT-blue)
+[![CI](https://github.com/khamidov17/rust-llm-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/khamidov17/rust-llm-gateway/actions/workflows/ci.yml) ![license MIT](https://img.shields.io/badge/license-MIT-blue)
 
 ## Benchmark
 
